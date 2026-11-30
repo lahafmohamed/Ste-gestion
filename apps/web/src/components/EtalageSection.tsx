@@ -178,8 +178,8 @@ export default function EtalageSection({
   return (
     // id : cible du raccourci « Aller à l'étalage » quand les deux postes
     // cohabitent sur une même page (onglet Parc de la fiche contrat).
-    // scroll-mt : le header fixe (h-14) mangeait le haut de la section au scroll.
-    <section id="etalage" className="mt-5 scroll-mt-[4.5rem]">
+    // Le décalage sous l'en-tête fixe vient du scroll-padding-top global (index.css).
+    <section id="etalage" className="mt-5">
       {/* Chiffres du parc — bloc fantôme pendant le chargement, « — » si la
           liste a échoué : jamais un zéro qui se lirait comme « rien de mesuré ». */}
       <KpiStrip cols={3} className="mb-6">
@@ -223,7 +223,7 @@ export default function EtalageSection({
         // en dessous, et l'en-tête collant de la grille (fond blanc) s'y fond.
         <div
           ref={parcRef}
-          className={`${cardCls} mb-6 scroll-mt-[4.5rem] p-4 ring-1 ring-inset ring-parc-300`}
+          className={`${cardCls} mb-6 p-4 ring-1 ring-inset ring-parc-300`}
         >
           <div className="mb-3 flex items-start justify-between gap-3">
             <div className="min-w-0">

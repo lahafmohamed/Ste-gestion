@@ -199,10 +199,10 @@ function NavList({
 function NavTabs({ nav, className }: { nav: NavItem[]; className: string }) {
   return (
     <nav
-      // scroll-shadow-x : quand la rangée déborde (petit portable, modules en
-      // plus), le bord droit s'estompe au lieu de couper un libellé net — on
-      // voit qu'il reste des onglets derrière.
-      className={`scrollbar-none scroll-shadow-x items-center gap-0.5 overflow-x-auto ${className}`}
+      // scroll-fade-x : quand la rangée déborde (petit portable, modules en
+      // plus), le bord s'estompe du côté où il reste des onglets au lieu de
+      // couper un libellé net. Même repère que les Tabs des fiches.
+      className={`scrollbar-none scroll-fade-x items-center gap-0.5 overflow-x-auto ${className}`}
       aria-label="Navigation principale"
     >
       {nav.map((n) => (

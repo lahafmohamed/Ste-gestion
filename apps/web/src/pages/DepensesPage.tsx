@@ -918,7 +918,7 @@ export default function DepensesPage() {
             )}
 
             {formFor !== null && (
-              <div ref={formRef} className="mb-6 scroll-mt-header">
+              <div ref={formRef} className="mb-6">
                 <VoucherForm
                   key={formFor}
                   rows={rows}

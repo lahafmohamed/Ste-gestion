@@ -27,9 +27,11 @@ export default function Tabs<K extends string>({
     // Téléphone : la rangée déborde jusqu'au bord de l'écran (elle défile au
     // pouce). Dès sm, le filet s'arrête aux bords de la colonne, comme le
     // titre et les cartes — il dépassait de 16px de chaque côté.
+    // scroll-fade-x : la barre étant masquée, les onglets coupés au bord
+    // s'estompent du côté où il en reste (repli : ombres sur fond papier).
     <nav
       aria-label={label}
-      className={`-mx-4 overflow-x-auto border-b border-brand-200 px-4 scrollbar-none sm:mx-0 sm:px-0${
+      className={`-mx-4 overflow-x-auto border-b border-brand-200 px-4 scrollbar-none scroll-fade-x [--scroll-cover:theme(colors.ground)] sm:mx-0 sm:px-0${
         className ? ` ${className}` : ""
       }`}
     >
