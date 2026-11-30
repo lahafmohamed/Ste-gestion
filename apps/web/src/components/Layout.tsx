@@ -7,6 +7,7 @@ import { FEATURES } from "../lib/features";
 import { buttonCls } from "./ui/Button";
 import { OfflineBanner, UpdateBanner } from "./AppBanners";
 import {
+  IconBalance,
   IconBox,
   IconChevronDown,
   IconContainer,
@@ -72,6 +73,8 @@ const NAV: NavItem[] = (
     },
     // Dépenses de tous les contrats : on règle par lot, d'un seul écran.
     { to: "/depenses", label: "Dépenses", Icon: IconLedger, end: false, perm: "finances.view" },
+    // Ce qu'on doit à chaque compte (SODEFOR, Ibrahim…), tous contrats.
+    { to: "/comptes", label: "Comptes", Icon: IconBalance, end: false, perm: "finances.view" },
     {
       to: "/compta",
       label: "Comptabilité",
@@ -189,9 +192,9 @@ function NavList({
 // Onglets de navigation principaux — dans l'en-tête, sur la ligne du logo, à
 // partir de lg. En dessous c'est le drawer qui porte la navigation : les neuf
 // postes ne tiennent pas à côté de la marque et des actions sans défiler.
-// Entre lg et xl (tablette paysage) seuls les libellés s'affichent : des
-// icônes maison seules ne se devinent pas, un mot si. L'icône s'ajoute au
-// libellé à partir de xl, quand la place existe.
+// Entre lg et `navicons` (1720 px) seuls les libellés s'affichent : des icônes
+// maison seules ne se devinent pas, un mot si. L'icône s'ajoute au libellé
+// quand la place existe (onze onglets avec icônes débordaient à 1536 px).
 // `className` porte le display : deux utilitaires de display dans la même
 // classe ne se départageraient pas de façon fiable.
 // Cible : le lien fait 44px de haut (tablette paysage = lg, pilotée au doigt),
@@ -224,7 +227,7 @@ function NavTabs({ nav, className }: { nav: NavItem[]; className: string }) {
               <n.Icon
                 width={20}
                 height={20}
-                className={`hidden shrink-0 xl:block ${isActive ? "text-accent-600" : "text-brand-500"}`}
+                className={`hidden shrink-0 navicons:block ${isActive ? "text-accent-600" : "text-brand-500"}`}
               />
               {n.label}
             </span>
@@ -523,13 +526,13 @@ export function PageHeader({
   title: string;
   subtitle?: string;
   right?: ReactNode;
-  /** Colonne large (72rem) — même largeur que le contenu qui suit. */
-  wide?: boolean;
+  /** Colonne large (72rem) — même largeur que le contenu qui suit ; « dash » = 96rem (tableau de bord). */
+  wide?: boolean | "dash";
 }) {
   return (
     <div
       className={`mx-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 pt-6 short:pt-3 ${
-        wide ? "max-w-page-wide" : "max-w-page"
+        wide === "dash" ? "max-w-page-dash" : wide ? "max-w-page-wide" : "max-w-page"
       }`}
     >
       <div className="min-w-0">

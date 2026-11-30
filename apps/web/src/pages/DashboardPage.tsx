@@ -8,11 +8,11 @@ import {
   type ContractOverviewDTO,
   type ParcOverviewDTO,
   type ParcQueueTruckDTO,
+  type SizeGroup,
 } from "@ste/shared";
-import { contractsApi, dashboardApi, stockApi } from "../lib/api";
+import { contractsApi, dashboardApi, expensesApi, stockApi } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { fmtDec3, fmtFcfa, fmtInt, fmtM3, fmtPct } from "../lib/format";
-import { SHOW_MONEY } from "../lib/features";
 import { truckLabel } from "../lib/trucks";
 import { rememberSelectedContract } from "../hooks/useSelectedContract";
 import { PageHeader } from "../components/Layout";
@@ -20,14 +20,25 @@ import { QuotaTrack } from "../components/QuotaGauge";
 import Badge from "../components/ui/Badge";
 import { SectionHeading, cardCls } from "../components/ui/Card";
 import { EmptyState, Notice, QueryError } from "../components/ui/Feedback";
-import { buttonCls } from "../components/ui/Button";
 import { SkeletonLine } from "../components/ui/Skeleton";
-import { IconArrowRight, IconChevronRight, IconPlus } from "../components/icons";
+import {
+  IconArrowRight,
+  IconBox,
+  IconCheck,
+  IconChevronRight,
+  IconContract,
+  IconLedger,
+  IconLogs,
+  IconSaw,
+  IconTruck,
+} from "../components/icons";
+import CloseContractButton from "../components/CloseContractButton";
 
-// Tableau de bord — trois questions, dans l'ordre où le bureau les pose le
-// matin : où en est le parc (camions reçus qui attendent une étape), où en
-// sont les quotas brousse, que vaut le stock d'avivés. Chaque bloc ouvre la
-// page qui permet d'agir dessus.
+// Tableau de bord — huit cartes en deux rangées de quatre. En haut, le
+// chemin du bois : en brousse, sur parc, non cubés, à scier. En bas, ce qui
+// en sort et ce qui se doit : stock d'avivés, compte IBE, contrats en cours
+// et terminés (à clôturer). Dessous, le détail : stock par taille et file
+// du parc. Chaque carte ouvre la page qui permet d'agir dessus.
 
 const FOCUS =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-500";
@@ -72,236 +83,880 @@ function MoreLink({ to, children }: { to: string; children: ReactNode }) {
   );
 }
 
-// ── Parc : camions par étape ───────────────────────────────────────────
+// ── Parc : une carte par étape ─────────────────────────────────────────
 
-// Une teinte par étape, reprise par la barre de répartition et la pastille
-// de chaque cellule : ambre = rien n'est mesuré (ce qui presse), sève = la
-// chaîne du parc, teck = la scierie.
-const STAGE_DOT = {
-  spread: "bg-amber-500",
-  buck: "bg-parc-500",
-  saw: "bg-accent-500",
+// Une teinte par étape, reprise par la barre de répartition, les pastilles
+// et le liseré des cartes de la première rangée (le chemin du bois) :
+// sève foncée = la brousse, pierre = le parc, ambre = rien n'est cubé (ce
+// qui presse), sève = le billonnage, teck = la scierie.
+const STAGE = {
+  brousse: { dot: "bg-parc-700", edge: "border-l-parc-700" },
+  onparc: { dot: "bg-brand-500", edge: "border-l-brand-500" },
+  spread: { dot: "bg-amber-500", edge: "border-l-amber-500" },
+  buck: { dot: "bg-parc-500", edge: "border-l-parc-500" },
+  saw: { dot: "bg-accent-500", edge: "border-l-accent-500" },
 } as const;
+type Stage = keyof typeof STAGE;
 
-/** Cellule de la bande parc : un chiffre, et la page de l'étape au clic. */
-function StageCell({
+const ICON = { width: 18, height: 18 } as const;
+
+/**
+ * Carte du parc : titre, deux chiffres, le détail, puis un pied (le plus
+ * ancien, ce mois). Le titre porte le lien ; son pseudo-élément couvre la
+ * carte, qui se clique partout sans que le lecteur d'écran la lise d'une
+ * traite.
+ */
+function ParcCard({
   to,
-  dot,
-  label,
-  value,
-  hint,
-  alert = false,
+  icon,
+  title,
+  subtitle,
+  stage,
   className = "",
+  children,
 }: {
-  /** Absent : le compte n'a pas accès à la page, la cellule reste un chiffre. */
+  /** Absent : le compte n'a pas accès à la page, la carte reste une lecture. */
   to?: string;
-  /** Absent : pas une étape du parc (camions à venir), pas de pastille. */
-  dot?: keyof typeof STAGE_DOT;
-  label: string;
-  value: ReactNode;
-  hint: ReactNode;
-  /** Chiffre en ambre : des camions attendent leur première mesure. */
-  alert?: boolean;
+  icon: ReactNode;
+  title: string;
+  subtitle: string;
+  /** Liseré gauche à la teinte de l'étape. */
+  stage?: Stage;
   className?: string;
+  children: ReactNode;
 }) {
-  const body = (
-    <>
-      <div className="flex items-center gap-2 text-sm text-brand-600">
-        {dot && <span aria-hidden className={`size-2 shrink-0 rounded-full ${STAGE_DOT[dot]}`} />}
-        <span className="min-w-0 flex-1 truncate">{label}</span>
+  return (
+    <article
+      className={`group relative flex min-w-0 flex-col rounded-xl bg-white p-5 shadow-card transition-shadow duration-200 ease-out ${
+        to ? "hover:shadow-card-hover" : ""
+      } ${stage ? `border-l-[3px] ${STAGE[stage].edge}` : ""} ${className}`}
+    >
+      <div className="flex items-start gap-3">
+        <span className="mt-0.5 shrink-0 text-brand-600">{icon}</span>
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate font-semibold text-brand-900">
+            {to ? (
+              <Link
+                to={to}
+                className="after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-accent-500"
+              >
+                {title}
+              </Link>
+            ) : (
+              title
+            )}
+          </h3>
+          <p className="truncate text-sm text-brand-500">{subtitle}</p>
+        </div>
         {to && (
           <IconArrowRight
             width={16}
             height={16}
-            className="shrink-0 text-brand-500 transition-transform duration-150 ease-out group-hover:translate-x-0.5 motion-reduce:transition-none"
+            className="mt-1 shrink-0 text-brand-500 transition-transform duration-150 ease-out group-hover:translate-x-0.5 motion-reduce:transition-none"
           />
         )}
       </div>
-      <div
-        className={`mt-1 text-2xl font-semibold leading-tight tracking-tight ${
-          alert ? "text-amber-700" : "text-brand-900"
-        }`}
-      >
-        {typeof value === "number" ? fmtInt(value) : value}
+      {children}
+    </article>
+  );
+}
+
+/** Les deux chiffres de tête, séparés d'un filet. */
+function Figures({ children }: { children: ReactNode }) {
+  return <div className="mt-5 grid grid-cols-2 gap-4">{children}</div>;
+}
+
+function Figure({
+  value,
+  unit,
+  label,
+  alert = false,
+  tone,
+  divided = false,
+}: {
+  value: ReactNode;
+  unit?: string;
+  label: ReactNode;
+  /** Chiffre en ambre : des camions attendent leur première mesure. */
+  alert?: boolean;
+  /** Couleur du chiffre, à la place de l'encre pleine. */
+  tone?: string;
+  /** Second chiffre : filet à gauche. */
+  divided?: boolean;
+}) {
+  return (
+    <div className={`min-w-0 ${divided ? "border-l border-brand-100 pl-4" : ""}`}>
+      <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+        <span
+          className={`text-2xl font-semibold leading-none tracking-tight tabular-nums ${
+            tone ?? (alert ? "text-amber-700" : "text-brand-900")
+          }`}
+        >
+          {typeof value === "number" ? fmtInt(value) : value}
+        </span>
+        {unit && <span className="text-sm text-brand-500">{unit}</span>}
       </div>
-      <div className="mt-0.5 text-xs text-brand-500">{hint}</div>
+      <div className="mt-1.5 truncate text-sm text-brand-500">{label}</div>
+    </div>
+  );
+}
+
+function DetailRows({ children }: { children: ReactNode }) {
+  return <ul className="mt-4 space-y-1.5 text-sm">{children}</ul>;
+}
+
+/** Ligne de détail : pastille éventuelle, libellé, chiffre (et son complément). */
+function DetailRow({
+  dot,
+  label,
+  value,
+  sub,
+  tone,
+}: {
+  dot?: Stage;
+  label: ReactNode;
+  value: ReactNode;
+  sub?: ReactNode;
+  /** Couleur du chiffre ; par défaut encre pleine, ou atténuée à zéro. */
+  tone?: string;
+}) {
+  const zero = value === 0;
+  return (
+    <li className="flex items-baseline justify-between gap-3">
+      <span className="flex min-w-0 items-center gap-2 text-brand-700">
+        {dot && <span aria-hidden className={`size-2 shrink-0 rounded-full ${STAGE[dot].dot}`} />}
+        <span className="truncate">{label}</span>
+      </span>
+      <span className="shrink-0 tabular-nums">
+        <span className={`font-medium ${tone ?? (zero ? "text-brand-500" : "text-brand-900")}`}>
+          {typeof value === "number" ? fmtInt(value) : value}
+        </span>
+        {sub && <span className="text-brand-500"> · {sub}</span>}
+      </span>
+    </li>
+  );
+}
+
+/** Phrase à la place du détail quand l'étape est vide. */
+function DetailNote({ children }: { children: ReactNode }) {
+  return <p className="mt-4 text-sm text-brand-600">{children}</p>;
+}
+
+/** Pied de carte, collé en bas : les cartes d'une rangée s'alignent. */
+function CardFoot({ children }: { children: ReactNode }) {
+  return (
+    <div className="mt-auto pt-4">
+      <dl className="grid grid-cols-2 gap-4 border-t border-brand-100 pt-3">{children}</dl>
+    </div>
+  );
+}
+
+function FootItem({ label, value, hint }: { label: string; value: ReactNode; hint?: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="truncate text-xs text-brand-500">{label}</dt>
+      <dd className="mt-0.5 truncate text-sm font-medium tabular-nums text-brand-900">{value}</dd>
+      {/* Ligne réservée même vide : les pieds d'une rangée gardent leur filet aligné. */}
+      {hint ? (
+        <dd className="truncate text-xs text-brand-500">{hint}</dd>
+      ) : (
+        <dd aria-hidden className="text-xs">
+          {" "}
+        </dd>
+      )}
+    </div>
+  );
+}
+
+/** Répartition par ancienneté (jours calendaires) : ce qui traîne d'abord. */
+function ageBuckets(dates: (string | null)[]) {
+  const b = { old: 0, mid: 0, recent: 0 };
+  for (const d of dates) {
+    if (!d) continue;
+    const n = daysSince(d);
+    if (n > 7) b.old += 1;
+    else if (n >= 3) b.mid += 1;
+    else b.recent += 1;
+  }
+  return b;
+}
+
+function AgeRows({ verb, dates }: { verb: string; dates: (string | null)[] }) {
+  const b = ageBuckets(dates);
+  return (
+    <DetailRows>
+      <DetailRow
+        label={`${verb} il y a plus de 7 j`}
+        value={b.old}
+        tone={b.old > 0 ? "text-amber-700" : undefined}
+      />
+      <DetailRow label={`${verb} il y a 3 à 7 j`} value={b.mid} />
+      <DetailRow label={`${verb} il y a moins de 3 j`} value={b.recent} />
+    </DetailRows>
+  );
+}
+
+const nfWeek = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
+
+/** Camions reçus par semaine, au rythme des 30 derniers jours. */
+const perWeek = (received30d: number) => (received30d / 30) * 7;
+
+/** Temps pour recevoir `est` camions au rythme des 30 derniers jours. */
+function pace(est: number, received30d: number): { value: ReactNode; unit: string } {
+  const weeks = est / perWeek(received30d);
+  const approx = (n: number) => (
+    <>
+      <span className="font-normal text-brand-500">≈ </span>
+      {fmtInt(n)}
     </>
   );
-  const cls = `bg-white px-4 py-3.5 ${className}`;
-  return to ? (
-    <Link
-      to={to}
-      className={`group ${cls} transition-colors duration-150 hover:bg-brand-50 active:bg-brand-100 ${FOCUS} focus-visible:-outline-offset-2`}
-    >
-      {body}
-    </Link>
-  ) : (
-    <div className={cls}>{body}</div>
-  );
+  if (weeks < 1) return { value: "< 1", unit: "semaine" };
+  if (weeks > 12) return { value: approx(weeks / 4.345), unit: "mois" };
+  const n = Math.round(weeks);
+  return { value: approx(n), unit: n > 1 ? "semaines" : "semaine" };
 }
 
-/** Camions encore attendus sur les contrats ouverts : la cellule de tête du parc. */
-function ToComeCell({ toCome }: { toCome: ToCome | null | undefined }) {
-  const can = useCan();
-  let value: ReactNode;
-  let hint: ReactNode;
-  if (toCome === undefined) {
-    // Quotas encore en chargement : le parc, lui, est déjà là.
-    value = <SkeletonLine className="mt-1 h-6 w-1/3" />;
-    hint = <SkeletonLine className="mt-1 w-2/3" />;
-  } else if (toCome === null) {
-    value = "—";
-    hint = "quotas indisponibles";
-  } else if (toCome.est === null) {
-    // Aucun camion mesuré sur un contrat qui a un quota : pas de moyenne.
-    value = "—";
-    hint = toCome.contracts > 0 ? "aucun camion mesuré" : "aucun quota ouvert";
-  } else if (toCome.remaining === 0) {
-    value = 0;
-    hint = "quotas atteints";
-  } else {
-    // Même arrondi que les lignes du quota : sous un demi-camion moyen, « < 1 ».
-    value =
-      toCome.est > 0 ? (
-        <>
-          <span className="font-normal text-brand-500">≈ </span>
-          {fmtInt(toCome.est)}
-        </>
-      ) : (
-        "< 1"
-      );
-    hint = `moyenne ${fmtM3(toCome.avg)}/camion`;
-  }
-  return (
-    <StageCell
-      to={can("contracts.view") ? "/contracts" : undefined}
-      label="Camions à venir"
-      value={value}
-      hint={hint}
-      className="col-span-2 tabular-nums md:col-span-1"
-    />
-  );
-}
-
-function ParcStrip({
-  parc,
+/** En brousse : camions encore attendus sur les contrats ouverts, la carte de tête. */
+function ToComeCard({
   toCome,
+  lines,
+  received30d,
+  className,
 }: {
-  parc: ParcOverviewDTO;
   /** undefined : quotas en chargement ; null : quotas en erreur. */
   toCome: ToCome | null | undefined;
+  lines: QuotaLine[];
+  received30d: number;
+  className?: string;
 }) {
   const can = useCan();
-  const total = parc.trucksOnParc;
-  const oldest = parc.queue.find((t) => t.stage === "A_ETALER");
-  const segments = [
-    { key: "spread", n: parc.toSpread },
-    { key: "buck", n: parc.toBuck },
-    { key: "saw", n: parc.toSaw },
-  ] as const;
+  const card = (children: ReactNode) => (
+    <ParcCard
+      to={can("contracts.view") ? "/contracts" : undefined}
+      icon={<IconContract {...ICON} />}
+      title="En brousse"
+      subtitle="Bois attendu · quotas ouverts"
+      stage="brousse"
+      className={className}
+    >
+      {children}
+    </ParcCard>
+  );
 
-  const hero = (
+  if (toCome === undefined) {
+    // Quotas encore en chargement : le parc, lui, est déjà là.
+    return card(
+      <div aria-hidden>
+        <SkeletonLine className="mt-5 h-6 w-1/3" />
+        <SkeletonLine className="mt-4 w-full" />
+        <SkeletonLine className="mt-2 w-2/3" />
+      </div>
+    );
+  }
+  if (toCome === null) return card(<DetailNote>Quotas indisponibles pour l'instant.</DetailNote>);
+
+  // Même arrondi que les lignes du quota : sous un demi-camion moyen, « < 1 ».
+  const estValue = (est: number | null): ReactNode =>
+    est === null ? (
+      "—"
+    ) : est > 0 ? (
+      <>
+        <span className="font-normal text-brand-500">≈ </span>
+        {fmtInt(est)}
+      </>
+    ) : (
+      "< 1"
+    );
+
+  const open = lines
+    .filter((l) => l.quota > 0 && l.remaining > 0)
+    .sort((a, b) => b.remaining - a.remaining);
+  const shown = open.slice(0, 3);
+  const rest = open.length - shown.length;
+  // Sous un camion restant, compter un demi-camion : « moins d'une semaine ».
+  const p =
+    toCome.remaining > 0 && toCome.est !== null && received30d > 0
+      ? pace(Math.max(toCome.est, 0.5), received30d)
+      : null;
+
+  return card(
     <>
-      <div className="flex items-center gap-2 text-sm text-brand-600">
-        <span className="min-w-0 flex-1 truncate">Camions sur parc</span>
-        {can("reception.view") && (
-          <IconArrowRight
-            width={16}
-            height={16}
-            className="shrink-0 text-brand-500 transition-transform duration-150 ease-out group-hover:translate-x-0.5 motion-reduce:transition-none"
-          />
-        )}
-      </div>
-      <div className="mt-1 text-4xl font-semibold leading-none tracking-tight text-brand-900">
-        {fmtInt(total)}
-      </div>
-      {/* Répartition par étape : les trois cellules voisines servent de légende. */}
+      <Figures>
+        <Figure
+          value={toCome.remaining === 0 ? 0 : estValue(toCome.est)}
+          label={
+            toCome.est === null
+              ? toCome.contracts > 0
+                ? "aucun camion mesuré"
+                : "aucun quota ouvert"
+              : toCome.remaining === 0
+                ? "quotas atteints"
+                : "camions attendus"
+          }
+        />
+        <Figure
+          value={p ? p.value : "—"}
+          unit={p?.unit}
+          label={p ? "au rythme actuel" : "rythme inconnu"}
+          divided
+        />
+      </Figures>
+      {open.length === 0 ? (
+        <DetailNote>Plus rien à recevoir : les quotas ouverts sont atteints.</DetailNote>
+      ) : (
+        <DetailRows>
+          {shown.map((l) => (
+            <DetailRow
+              key={l.c.id}
+              label={
+                <>
+                  <span className="font-medium text-brand-900">{l.c.code}</span>
+                  {l.c.forest && <span className="text-brand-500"> {l.c.forest}</span>}
+                </>
+              }
+              // Sans camion mesuré, pas de moyenne : le reste en m³ seul.
+              value={l.estRemaining === null ? fmtM3(l.remaining) : estValue(l.estRemaining)}
+              sub={l.estRemaining === null ? undefined : fmtM3(l.remaining)}
+            />
+          ))}
+          {rest > 0 && (
+            <li className="text-brand-500">
+              et {rest > 1 ? `${fmtInt(rest)} autres contrats` : "1 autre contrat"}
+            </li>
+          )}
+        </DetailRows>
+      )}
+      <CardFoot>
+        <FootItem
+          label="Reste à recevoir"
+          value={fmtM3(toCome.remaining)}
+          hint={toCome.avg > 0 ? `${fmtM3(toCome.avg)} par camion` : "brousse"}
+        />
+        <FootItem
+          label="Rythme d'arrivée"
+          value={
+            received30d > 0 ? `${nfWeek.format(perWeek(received30d))} camions/sem.` : "—"
+          }
+          hint={received30d > 0 ? "sur les 30 derniers jours" : "aucun camion en 30 j"}
+        />
+      </CardFoot>
+    </>
+  );
+}
+
+function OnParcCard({ parc, className }: { parc: ParcOverviewDTO; className?: string }) {
+  const can = useCan();
+  const total = parc.trucksOnParc;
+  const stages = [
+    { key: "spread", label: "Non cubés", n: parc.toSpread },
+    { key: "buck", label: "À billonner", n: parc.toBuck },
+    { key: "saw", label: "À scier", n: parc.toSaw },
+  ] as const;
+  // Le billonnage n'a plus de carte (il suit le cubage) : sa ligne ne
+  // paraît que si des camions y attendent, pour que le compte tombe juste.
+  const rows = stages.filter((s) => s.key !== "buck" || s.n > 0);
+  const { flow } = parc;
+
+  return (
+    <ParcCard
+      to={can("reception.view") ? "/reception" : undefined}
+      icon={<IconTruck {...ICON} />}
+      title="Camions sur parc"
+      subtitle="Reçus · une étape reste à faire"
+      stage="onparc"
+      className={className}
+    >
+      <Figures>
+        <Figure value={total} label={total > 1 ? "camions sur parc" : "camion sur parc"} />
+        <Figure
+          value={flow.receivedToday}
+          label={flow.receivedToday > 1 ? "reçus aujourd'hui" : "reçu aujourd'hui"}
+          divided
+        />
+      </Figures>
+      {/* Répartition par étape ; les lignes dessous servent de légende. */}
       <div
         role="img"
-        aria-label={`${parc.toSpread} à étaler, ${parc.toBuck} à billonner, ${parc.toSaw} à scier`}
-        className="mt-3 flex h-2 gap-0.5 overflow-hidden rounded-full bg-brand-100"
+        aria-label={rows.map((s) => `${s.n} ${s.label.toLowerCase()}`).join(", ")}
+        className="mt-4 flex h-2 gap-0.5 overflow-hidden rounded-full bg-brand-100"
       >
         {total > 0 &&
-          segments.map(
+          stages.map(
             (s) =>
               s.n > 0 && (
-                <span key={s.key} className={STAGE_DOT[s.key]} style={{ flexGrow: s.n, flexBasis: 0 }} />
+                <span
+                  key={s.key}
+                  className={STAGE[s.key].dot}
+                  style={{ flexGrow: s.n, flexBasis: 0 }}
+                />
               )
           )}
       </div>
-      <div className="mt-2 text-xs text-brand-500">
-        {total > 0 ? "reçus, une étape reste à faire" : "aucun camion en attente"}
-      </div>
-    </>
+      <DetailRows>
+        {rows.map((s) => (
+          <DetailRow
+            key={s.key}
+            dot={s.key}
+            label={s.label}
+            value={s.n}
+            sub={total > 0 && s.n > 0 ? fmtPct((s.n / total) * 100, 0) : undefined}
+          />
+        ))}
+      </DetailRows>
+      <CardFoot>
+        <FootItem label="Reçus ce mois" value={plural(flow.receivedMonth, "camion")} />
+        <FootItem label="30 derniers jours" value={plural(flow.received30d, "camion")} />
+      </CardFoot>
+    </ParcCard>
   );
-  const heroCls = "col-span-2 bg-white px-4 py-3.5 md:col-span-1";
+}
+
+function SpreadCard({ parc, className }: { parc: ParcOverviewDTO; className?: string }) {
+  const can = useCan();
+  const waiting = parc.queue.filter((t) => t.stage === "A_ETALER");
+  // La file arrive du plus ancien au plus récent.
+  const oldest = waiting[0];
+  const declared = waiting.filter((t) => t.declaredLogCount != null);
+  const billes = declared.reduce((s, t) => s + (t.declaredLogCount ?? 0), 0);
 
   return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-brand-100 shadow-card md:grid-cols-[1fr_1.35fr_1fr_1fr_1fr]">
-      {/* Dans l'ordre du bois : à venir (brousse), puis reçu et ses étapes. */}
-      <ToComeCell toCome={toCome} />
-      {can("reception.view") ? (
-        <Link
-          to="/reception"
-          className={`group ${heroCls} transition-colors duration-150 hover:bg-brand-50 active:bg-brand-100 ${FOCUS} focus-visible:-outline-offset-2`}
-        >
-          {hero}
-        </Link>
+    <ParcCard
+      to={can("etalage.view") ? "/etalage" : undefined}
+      icon={<IconLogs {...ICON} />}
+      title="Non cubés"
+      subtitle="Reçus · pas encore cubés au parc"
+      stage="spread"
+      className={className}
+    >
+      <Figures>
+        <Figure
+          value={parc.toSpread}
+          alert={parc.toSpread > 0}
+          label={parc.toSpread > 1 ? "camions" : "camion"}
+        />
+        {/* Somme des bordereaux renseignés ; un B/L sans nombre n'y compte pas. */}
+        <Figure value={declared.length > 0 ? billes : "—"} label="billes annoncées" divided />
+      </Figures>
+      {waiting.length === 0 ? (
+        <DetailNote>Tout ce qui est reçu est cubé.</DetailNote>
       ) : (
-        <div className={heroCls}>{hero}</div>
+        <AgeRows verb="Arrivés" dates={waiting.map((t) => t.arrivedAt)} />
       )}
-      <StageCell
-        to={can("etalage.view") ? "/etalage" : undefined}
-        dot="spread"
-        label="Non étalés"
-        value={parc.toSpread}
-        alert={parc.toSpread > 0}
-        hint={
-          oldest
-            ? `le plus ancien : ${arrivedLabel(daysSince(oldest.arrivedAt))}`
-            : "tout est étalé"
-        }
-      />
-      <StageCell
-        to={can("etalage.view") ? "/etalage" : undefined}
-        dot="buck"
-        label="À billonner"
-        value={parc.toBuck}
-        hint="étalés, à tronçonner"
-      />
-      <StageCell
-        to={can("debitage.view") ? "/debitage" : undefined}
-        dot="saw"
-        label="À scier"
-        value={parc.toSaw}
-        hint={
-          parc.toSaw > 0
-            ? `${fmtM3(parc.parcM3)} · ${plural(parc.parcBillons, "billon")}`
-            : "aucun billon au parc"
-        }
-        className="col-span-2 md:col-span-1"
-      />
+      <CardFoot>
+        <FootItem
+          label="Le plus ancien"
+          value={oldest ? arrivedLabel(daysSince(oldest.arrivedAt)) : "—"}
+          hint={oldest ? `${truckLabel(oldest)} · ${oldest.contractCode}` : undefined}
+        />
+        <FootItem label="Cubés ce mois" value={plural(parc.flow.spreadMonth, "camion")} />
+      </CardFoot>
+    </ParcCard>
+  );
+}
+
+function SawCard({ parc, className }: { parc: ParcOverviewDTO; className?: string }) {
+  const can = useCan();
+  const total = Number(parc.parcM3);
+  const split = [
+    { label: "Billons ≥ 85 cm", m3: Number(parc.parcGte85M3) },
+    { label: "Billons < 85 cm", m3: Number(parc.parcLt85M3) },
+  ];
+
+  return (
+    <ParcCard
+      to={can("debitage.view") ? "/debitage" : undefined}
+      icon={<IconSaw {...ICON} />}
+      title="À scier"
+      subtitle="Billons au parc · stock général"
+      stage="saw"
+      className={className}
+    >
+      <Figures>
+        <Figure value={parc.toSaw} label={parc.toSaw > 1 ? "camions" : "camion"} />
+        <Figure
+          value={fmtDec3(total)}
+          unit="m³"
+          label={plural(parc.parcBillons, "billon")}
+          divided
+        />
+      </Figures>
+      {parc.toSaw === 0 ? (
+        <DetailNote>Aucun billon au parc : tout est scié.</DetailNote>
+      ) : (
+        <DetailRows>
+          {split.map((s) => (
+            <DetailRow
+              key={s.label}
+              label={s.label}
+              value={fmtM3(s.m3)}
+              sub={total > 0 ? fmtPct((s.m3 / total) * 100, 0) : undefined}
+            />
+          ))}
+        </DetailRows>
+      )}
+      <CardFoot>
+        <FootItem
+          label="Le plus ancien"
+          value={parc.parcOldestArrivedAt ? arrivedLabel(daysSince(parc.parcOldestArrivedAt)) : "—"}
+        />
+        <FootItem
+          label="Débité ce mois"
+          value={fmtM3(parc.flow.sawnM3Month)}
+          hint={plural(parc.flow.sawnRunsMonth, "session")}
+        />
+      </CardFoot>
+    </ParcCard>
+  );
+}
+
+// Familles de tailles du stock, comme le classeur client : le 1" à part des
+// main sizes. « Autre » ne fait pas de ligne (rappel discret dessous).
+const STOCK_FAMILIES = [
+  { group: "MAIN", label: "Main size" },
+  { group: "SIDE", label: "Side size" },
+  { group: "ONE_INCH", label: "1 inch" },
+] as const;
+
+function StockCard({ className }: { className?: string }) {
+  // Même requête (même clé) que la section détaillée plus bas.
+  const inventory = useQuery({
+    queryKey: ["stock", "inventory"],
+    queryFn: () => stockApi.sawnInventory(),
+  });
+  const t = useMemo(() => {
+    const m3: Record<SizeGroup, number> = { MAIN: 0, SIDE: 0, ONE_INCH: 0, OTHER: 0 };
+    let total = 0;
+    let pieces = 0;
+    let reservedM3 = 0;
+    for (const r of inventory.data ?? []) {
+      m3[r.sizeGroup] += Number(r.stockM3);
+      total += Number(r.stockM3);
+      pieces += r.stockCount;
+      reservedM3 += Number(r.unitM3) * r.reservedCount;
+    }
+    return { m3, total, pieces, reservedM3 };
+  }, [inventory.data]);
+
+  return (
+    <ParcCard
+      to="/stock"
+      icon={<IconBox {...ICON} />}
+      title="Stock d'avivés"
+      subtitle="Avivés · par famille de tailles"
+      className={className}
+    >
+      {inventory.isError ? (
+        <DetailNote>Stock indisponible pour l'instant.</DetailNote>
+      ) : !inventory.data ? (
+        <div aria-hidden>
+          <SkeletonLine className="mt-5 h-6 w-1/3" />
+          <SkeletonLine className="mt-4 w-full" />
+          <SkeletonLine className="mt-2 w-2/3" />
+        </div>
+      ) : (
+        <>
+          <Figures>
+            <Figure value={fmtDec3(t.total)} unit="m³" label="en stock" />
+            <Figure value={t.pieces} label="pièces" divided />
+          </Figures>
+          <DetailRows>
+            {STOCK_FAMILIES.map((f) => (
+              <DetailRow
+                key={f.group}
+                label={f.label}
+                value={`${fmtDec3(t.m3[f.group])} m³`}
+                sub={t.total > 0 ? fmtPct((t.m3[f.group] / t.total) * 100, 0) : undefined}
+              />
+            ))}
+          </DetailRows>
+          {Math.abs(t.m3.OTHER) >= 0.0005 && (
+            <p className="mt-1.5 text-xs text-brand-500">et {fmtM3(t.m3.OTHER)} d'autres tailles</p>
+          )}
+          <CardFoot>
+            <FootItem
+              label="Réservé (conteneurs)"
+              value={t.reservedM3 > 0 ? fmtM3(t.reservedM3) : "—"}
+            />
+            <FootItem label="Libre à empoter" value={fmtM3(t.total - t.reservedM3)} />
+          </CardFoot>
+        </>
+      )}
+    </ParcCard>
+  );
+}
+
+// Deux rangées de quatre cartes de même taille. Rangée 1, le chemin du bois
+// (liseré par étape) : brousse, parc, cubage, scie. Rangée 2, ce qui en
+// sort et ce qui se doit : stock, compte IBE, contrats en cours, terminés.
+// Quatre colonnes dès ~1360 px (une carte garde ~20rem) ; deux en dessous.
+const DASH_GRID = "grid gap-4 md:grid-cols-2 dash:grid-cols-4";
+
+function SkeletonCards({ n }: { n: number }) {
+  return (
+    <>
+      {Array.from({ length: n }, (_, i) => (
+        <div key={i} className={`${cardCls} p-5`} aria-hidden>
+          <SkeletonLine className="w-1/2" />
+          <SkeletonLine className="mt-5 h-6 w-1/3" />
+          <SkeletonLine className="mt-4 w-full" />
+          <SkeletonLine className="mt-2 w-2/3" />
+          <SkeletonLine className="mt-6 w-3/4" />
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** Squelette dans une carte déjà titrée. */
+function CardSkeleton() {
+  return (
+    <div aria-hidden>
+      <SkeletonLine className="mt-5 h-6 w-1/3" />
+      <SkeletonLine className="mt-4 w-full" />
+      <SkeletonLine className="mt-2 w-2/3" />
     </div>
   );
 }
 
-function SkeletonStrip() {
-  return (
-    <div
-      className="grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-brand-100 shadow-card md:grid-cols-[1fr_1.35fr_1fr_1fr_1fr]"
-      aria-hidden
+// ── Compte IBE ─────────────────────────────────────────────────────────
+// Ibrahim, payé au cubage diamètre (prix × m³ étalé Ø) : le poste IBRAHIM
+// de chaque contrat, réglé par bons. Même calcul que la page Comptes :
+// solde net, tous contrats, clôturés compris.
+
+const dateFr = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+
+function IbeCard() {
+  const q = useQuery({ queryKey: ["expenses", "all"], queryFn: expensesApi.all });
+  const acc = useMemo(() => {
+    const rows = (q.data ?? []).filter((r) => r.kind === "computed" && r.key === "IBRAHIM");
+    const amount = rows.reduce((s, r) => s + Number(r.amount), 0);
+    const paid = rows.reduce((s, r) => s + Number(r.paidAmount ?? 0), 0);
+    const balance = Math.abs(amount - paid) < 1 ? 0 : amount - paid;
+    const lastPaid = rows.reduce<string | null>(
+      (m, r) => (r.paidAt && (!m || r.paidAt > m) ? r.paidAt : m),
+      null
+    );
+    // Les restes d'arrondi (quelques centaines de FCFA) ne font pas une ligne.
+    const open = rows
+      .filter((r) => Math.abs(Number(r.due)) >= 1000)
+      .sort((a, b) => Math.abs(Number(b.due)) - Math.abs(Number(a.due)));
+    return { rows, amount, paid, balance, lastPaid, open };
+  }, [q.data]);
+
+  const card = (children: ReactNode) => (
+    <ParcCard
+      to="/comptes"
+      icon={<IconLedger {...ICON} />}
+      title="Compte IBE"
+      subtitle="Ibrahim · cubage au diamètre"
     >
-      {[0, 1, 2, 3, 4].map((i) => (
-        <div
-          key={i}
-          className={`bg-white px-4 py-3.5 ${i === 0 || i === 1 || i === 4 ? "col-span-2 md:col-span-1" : ""}`}
-        >
-          <SkeletonLine className="w-1/2" />
-          <SkeletonLine className="mt-3 h-6 w-1/3" />
-          <SkeletonLine className="mt-3 w-2/3" />
-        </div>
-      ))}
-    </div>
+      {children}
+    </ParcCard>
+  );
+  if (q.isError) return card(<DetailNote>Compte indisponible pour l'instant.</DetailNote>);
+  if (!q.data) return card(<CardSkeleton />);
+  if (acc.rows.length === 0) {
+    return card(<DetailNote>Aucun cubage Ibrahim sur les contrats pour l'instant.</DetailNote>);
+  }
+
+  const { balance } = acc;
+  const shown = acc.open.slice(0, 3);
+  return card(
+    <>
+      <div className="mt-5">
+        <Figure
+          value={fmtInt(Math.abs(balance))}
+          unit="FCFA"
+          tone={balance > 0 ? "text-amber-700" : balance < 0 ? "text-parc-800" : undefined}
+          label={balance > 0 ? "on lui doit" : balance < 0 ? "avance versée" : "à jour"}
+        />
+      </div>
+      {shown.length > 0 && (
+        <DetailRows>
+          {shown.map((r) => {
+            const due = Number(r.due);
+            return (
+              <DetailRow
+                key={r.rowId}
+                label={
+                  <>
+                    <span className="font-medium text-brand-900">{r.contractCode}</span>
+                    {r.contractStatus === "CLOSED" && <span className="text-brand-500"> clôturé</span>}
+                  </>
+                }
+                // FCFA déjà dit au-dessus : la ligne garde la place du n° de contrat.
+                value={fmtInt(Math.abs(due))}
+                tone={due > 0 ? "text-amber-700" : "text-parc-800"}
+                sub={due > 0 ? "à payer" : "avance"}
+              />
+            );
+          })}
+        </DetailRows>
+      )}
+      <CardFoot>
+        <FootItem label="Dû, cubage × prix + bonus" value={fmtFcfa(acc.amount)} />
+        <FootItem
+          label="Payé, bons"
+          value={fmtFcfa(acc.paid)}
+          hint={acc.lastPaid ? `dernier le ${dateFr.format(new Date(acc.lastPaid))}` : "aucun bon"}
+        />
+      </CardFoot>
+    </>
+  );
+}
+
+// ── Contrats en cours / terminés ───────────────────────────────────────
+// Ouverts seulement. Terminé = plus rien à recevoir (quota atteint, ou reste
+// sous un camion) : le contrat attend sa clôture, d'où le bouton.
+
+/** undefined : en chargement ; null : en erreur. */
+type QuotaState = { lines: QuotaLine[]; closedCount: number } | null | undefined;
+
+const ROWS_MAX = 3;
+
+/** « et 2 contrats de plus » sous une liste coupée. */
+function MoreRows({ n }: { n: number }) {
+  if (n <= 0) return null;
+  return <li className="text-sm text-brand-500">et {plural(n, "contrat")} de plus</li>;
+}
+
+function RunningContractsCard({ quota }: { quota: QuotaState }) {
+  const can = useCan();
+  const card = (children: ReactNode) => (
+    <ParcCard
+      to={can("contracts.view") ? "/contracts" : undefined}
+      icon={<IconContract {...ICON} />}
+      title="Contrats en cours"
+      subtitle="Quota brousse · reste à recevoir"
+    >
+      {children}
+    </ParcCard>
+  );
+  if (quota === undefined) return card(<CardSkeleton />);
+  if (quota === null) return card(<DetailNote>Contrats indisponibles pour l'instant.</DetailNote>);
+
+  const running = quota.lines.filter((l) => !isDone(l));
+  const withQuota = running.filter((l) => l.quota > 0);
+  const quotaM3 = withQuota.reduce((s, l) => s + l.quota, 0);
+  const brousse = running.reduce((s, l) => s + l.brousse, 0);
+  const trucks = running.reduce((s, l) => s + l.o.trucksEntered, 0);
+  const sawn = running.reduce((s, l) => s + l.o.trucksSawn, 0);
+  const pct = quotaM3 > 0 ? (withQuota.reduce((s, l) => s + l.brousse, 0) / quotaM3) * 100 : 0;
+
+  return card(
+    <>
+      <Figures>
+        <Figure value={running.length} label={running.length > 1 ? "contrats" : "contrat"} />
+        <Figure
+          value={quotaM3 > 0 ? fmtPct(pct, 0) : "—"}
+          label="du quota reçu"
+          divided
+        />
+      </Figures>
+      {running.length === 0 ? (
+        <DetailNote>
+          {quota.lines.length === 0
+            ? "Aucun contrat ouvert."
+            : "Tous les contrats ouverts ont reçu leur quota."}
+        </DetailNote>
+      ) : (
+        <ul className="mt-4 space-y-2.5">
+          {running.slice(0, ROWS_MAX).map((l) => (
+            <li key={l.c.id}>
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="truncate font-medium text-brand-900">{l.c.code}</span>
+                <span className="shrink-0 tabular-nums text-brand-600">
+                  {l.quota > 0 ? fmtPct(l.pct, 0) : "sans quota"}
+                </span>
+              </div>
+              <div className="mt-1">
+                <QuotaTrack pct={l.pct} label={`Quota brousse ${l.c.code}`} />
+              </div>
+            </li>
+          ))}
+          <MoreRows n={running.length - ROWS_MAX} />
+        </ul>
+      )}
+      <CardFoot>
+        <FootItem
+          label="Brousse reçu"
+          value={fmtM3(brousse)}
+          hint={quotaM3 > 0 ? `sur ${fmtM3(quotaM3)}` : undefined}
+        />
+        <FootItem
+          label="Camions reçus"
+          value={plural(trucks, "camion")}
+          hint={`${fmtInt(sawn)} scié${sawn > 1 ? "s" : ""}`}
+        />
+      </CardFoot>
+    </>
+  );
+}
+
+function DoneContractsCard({ quota }: { quota: QuotaState }) {
+  const can = useCan();
+  const card = (children: ReactNode) => (
+    <ParcCard
+      to={can("contracts.view") ? "/contracts" : undefined}
+      icon={<IconCheck {...ICON} />}
+      title="Contrats terminés"
+      subtitle="Quota atteint · à clôturer"
+    >
+      {children}
+    </ParcCard>
+  );
+  if (quota === undefined) return card(<CardSkeleton />);
+  if (quota === null) return card(<DetailNote>Contrats indisponibles pour l'instant.</DetailNote>);
+
+  const done = quota.lines.filter(isDone);
+  const over = done.reduce((s, l) => s + l.over, 0);
+  const brousse = done.reduce((s, l) => s + l.brousse, 0);
+  const quotaM3 = done.reduce((s, l) => s + l.quota, 0);
+
+  return card(
+    <>
+      <Figures>
+        <Figure value={done.length} label="à clôturer" />
+        <Figure
+          value={quota.closedCount}
+          label={quota.closedCount > 1 ? "déjà clôturés" : "déjà clôturé"}
+          divided
+        />
+      </Figures>
+      {done.length === 0 ? (
+        <DetailNote>Aucun contrat terminé : tous reçoivent encore du bois.</DetailNote>
+      ) : (
+        <ul className="mt-3 space-y-1">
+          {done.slice(0, ROWS_MAX).map((l) => (
+            <li key={l.c.id} className="flex items-center justify-between gap-2 text-sm">
+              <span className="min-w-0 truncate font-medium text-brand-900">{l.c.code}</span>
+              <span className="flex shrink-0 items-center gap-2">
+                <span
+                  className={`tabular-nums ${l.pct >= 100 ? "text-red-700" : "text-brand-600"}`}
+                >
+                  {fmtPct(l.pct, 0)}
+                </span>
+                {/* Au-dessus du lien de la carte : le bouton se clique seul. */}
+                <CloseContractButton contract={l.c} className="relative" />
+              </span>
+            </li>
+          ))}
+          <MoreRows n={done.length - ROWS_MAX} />
+        </ul>
+      )}
+      <CardFoot>
+        <FootItem
+          label="Brousse reçu"
+          value={fmtM3(brousse)}
+          hint={quotaM3 > 0 ? `sur ${fmtM3(quotaM3)}` : undefined}
+        />
+        <FootItem
+          label="Dépassement"
+          value={over > 0 ? <span className="text-red-700">{fmtM3(over)}</span> : "—"}
+          hint="au-delà des quotas"
+        />
+      </CardFoot>
+    </>
   );
 }
 
@@ -324,7 +979,7 @@ function QueueRow({ t }: { t: ParcQueueTruckDTO }) {
         <div className="flex items-center gap-2">
           <span className="truncate font-medium text-brand-900">{label}</span>
           <Badge tone={t.stage === "A_ETALER" ? "amber" : "parc"} className="shrink-0">
-            {t.stage === "A_ETALER" ? "À étaler" : "À billonner"}
+            {t.stage === "A_ETALER" ? "À cuber" : "À billonner"}
           </Badge>
         </div>
         <div className="mt-0.5 truncate text-sm text-brand-500">{meta}</div>
@@ -454,164 +1109,6 @@ function trucksToCome(lines: QuotaLine[]): ToCome {
   };
 }
 
-/** Ce qu'il reste du quota, et ce que ça représente en camions. */
-function remainingLabel(l: Pick<QuotaLine, "quota" | "remaining" | "over" | "estRemaining">) {
-  if (l.quota <= 0) return <span>quota non renseigné</span>;
-  if (l.over > 0) {
-    return <span className="font-medium text-red-700">dépassé de {fmtM3(l.over)}</span>;
-  }
-  if (l.remaining === 0) return <span className="font-medium text-parc-800">quota atteint</span>;
-  // L'API arrondit au plus proche : un reste inférieur à un demi-camion moyen
-  // donne 0, qui se lit « moins d'un camion » et non « ≈ 1 camion ».
-  return (
-    <span>
-      reste {fmtM3(l.remaining)}
-      {l.estRemaining != null &&
-        (l.estRemaining > 0 ? ` · ≈ ${plural(l.estRemaining, "camion")}` : " · moins d'un camion")}
-    </span>
-  );
-}
-
-function ContractQuotaRow({ l }: { l: QuotaLine }) {
-  const can = useCan();
-  const showMoney = SHOW_MONEY && can("finances.view");
-  const { c, o } = l;
-  const place = [c.forest, c.managementCenter].filter(Boolean).join(" · ");
-  const body = (
-    <>
-      <div className="flex items-baseline justify-between gap-3">
-        <div className="min-w-0 truncate">
-          <span className="font-semibold text-brand-900">{c.code}</span>
-          {place && <span className="ml-2 text-sm text-brand-500">{place}</span>}
-        </div>
-        {l.quota > 0 && (
-          <span
-            className={`shrink-0 text-sm font-medium tabular-nums ${
-              l.pct >= 100 ? "text-red-700" : "text-brand-700"
-            }`}
-          >
-            {fmtPct(l.pct, 0)}
-          </span>
-        )}
-      </div>
-      <div className="mt-2">
-        <QuotaTrack pct={l.pct} label={`Quota brousse ${c.code}`} />
-      </div>
-      <div className="mt-2 flex flex-wrap justify-between gap-x-4 gap-y-0.5 text-sm tabular-nums text-brand-600">
-        <span>
-          {fmtM3(l.brousse)}
-          {l.quota > 0 && ` / ${fmtM3(l.quota)}`}
-        </span>
-        {remainingLabel(l)}
-      </div>
-      <div className="mt-1 text-xs tabular-nums text-brand-500">
-        {plural(o.trucksEntered, "camion")} reçu{o.trucksEntered > 1 ? "s" : ""} ·{" "}
-        {fmtInt(o.trucksSawn)} scié{o.trucksSawn > 1 ? "s" : ""}
-        {Number(o.debitedM3) > 0 && ` · rendement ${fmtPct(Number(o.outputPct))}`}
-        {showMoney && ` · solde ${fmtFcfa(o.balance)}`}
-      </div>
-    </>
-  );
-  const cls = "block px-5 py-4";
-  return can("contracts.view") ? (
-    <Link
-      to={`/contracts/${c.id}`}
-      className={`${cls} transition-colors duration-150 hover:bg-brand-50 active:bg-brand-100 ${FOCUS} focus-visible:-outline-offset-2`}
-    >
-      {body}
-    </Link>
-  ) : (
-    <div className={cls}>{body}</div>
-  );
-}
-
-function QuotaCard({ lines, closedCount }: { lines: QuotaLine[]; closedCount: number }) {
-  // Cumul sur les contrats dont le quota est renseigné : un quota à zéro
-  // fausserait le pourcentage sans rien dire du bois reçu.
-  const withQuota = lines.filter((l) => l.quota > 0);
-  const quota = withQuota.reduce((s, l) => s + l.quota, 0);
-  const brousse = withQuota.reduce((s, l) => s + l.brousse, 0);
-  const all = {
-    quota,
-    remaining: Math.max(quota - brousse, 0),
-    over: quota > 0 ? Math.max(brousse - quota, 0) : 0,
-    // Même total que la cellule « Camions à venir » du parc.
-    estRemaining: trucksToCome(lines).est,
-  };
-  const pct = quota > 0 ? (brousse / quota) * 100 : 0;
-  const trucks = lines.reduce((s, l) => s + l.o.trucksEntered, 0);
-
-  return (
-    <div className={`${cardCls} overflow-hidden`}>
-      <div className="p-5">
-        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-          <div className="min-w-0">
-            <div className="text-sm text-brand-600">
-              {lines.length > 1 ? `Les ${lines.length} contrats ouverts` : "Contrat ouvert"}
-            </div>
-            <div className="mt-1 text-3xl font-semibold leading-tight tracking-tight tabular-nums text-brand-900">
-              {fmtM3(brousse)}
-              {quota > 0 && (
-                <span className="text-base font-normal text-brand-500"> / {fmtM3(quota)}</span>
-              )}
-            </div>
-          </div>
-          {quota > 0 && (
-            <div className="tabular-nums sm:text-right">
-              <div
-                className={`text-2xl font-semibold leading-tight tracking-tight ${
-                  pct >= 100 ? "text-red-700" : "text-brand-900"
-                }`}
-              >
-                {fmtPct(pct, 1)}
-              </div>
-              <div className="text-xs text-brand-500">du quota brousse</div>
-            </div>
-          )}
-        </div>
-        <div className="mt-3">
-          <QuotaTrack pct={pct} label="Quota brousse, tous contrats ouverts" thick />
-        </div>
-        <div className="mt-3 flex flex-wrap justify-between gap-x-4 gap-y-0.5 text-sm tabular-nums text-brand-600">
-          <span>
-            {plural(trucks, "camion")} reçu{trucks > 1 ? "s" : ""}
-          </span>
-          {remainingLabel(all)}
-        </div>
-      </div>
-      <ul className="divide-y divide-brand-100 border-t border-brand-100">
-        {lines.map((l) => (
-          <li key={l.c.id}>
-            <ContractQuotaRow l={l} />
-          </li>
-        ))}
-      </ul>
-      {closedCount > 0 && (
-        <p className="border-t border-brand-100 px-5 py-3 text-xs text-brand-500">
-          {closedCount > 1
-            ? `${closedCount} contrats clôturés ne sont pas comptés.`
-            : "1 contrat clôturé n'est pas compté."}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function SkeletonQuota() {
-  return (
-    <div className={`${cardCls} p-5`} aria-hidden>
-      <SkeletonLine className="w-1/4" />
-      <SkeletonLine className="mt-3 h-7 w-1/2" />
-      <SkeletonLine className="mt-4 w-full" />
-      <div className="mt-6 space-y-5 border-t border-brand-100 pt-5">
-        <SkeletonLine className="w-2/3" />
-        <SkeletonLine className="w-full" />
-        <SkeletonLine className="w-1/2" />
-      </div>
-    </div>
-  );
-}
-
 // ── Stock avivés par taille ────────────────────────────────────────────
 
 type SizeRow = { key: string; label: string; m3: number; pieces: number };
@@ -623,19 +1120,12 @@ function StockSection() {
   });
 
   // Une ligne par produit du classeur SUIVI (8" +, 6X3 B, 1 inch…), dans son
-  // ordre — la même lecture que l'onglet Stock.
-  const { sizes, stockM3, pieces, reserved, reservedM3, negatives } = useMemo(() => {
+  // ordre — la même lecture que l'onglet Stock. Le total, le réservé et le
+  // libre sont dans la carte « Stock d'avivés » au-dessus.
+  const { sizes, negatives } = useMemo(() => {
     const m = new Map<string, SizeRow>();
-    let stockM3 = 0;
-    let pieces = 0;
-    let reserved = 0;
-    let reservedM3 = 0;
     let negatives = 0;
     for (const r of inventory.data ?? []) {
-      stockM3 += Number(r.stockM3);
-      pieces += r.stockCount;
-      reserved += r.reservedCount;
-      reservedM3 += Number(r.unitM3) * r.reservedCount;
       if (r.stockCount < 0) negatives += 1;
       let s = m.get(r.suiviKey);
       if (!s) {
@@ -648,7 +1138,7 @@ function StockSection() {
     const sizes = [...m.values()]
       .filter((s) => s.pieces !== 0 || Math.abs(s.m3) > 0.0005)
       .sort((a, b) => suiviColumnIndex(a.key) - suiviColumnIndex(b.key));
-    return { sizes, stockM3, pieces, reserved, reservedM3, negatives };
+    return { sizes, negatives };
   }, [inventory.data]);
 
   const max = Math.max(...sizes.map((s) => s.m3), 0);
@@ -657,17 +1147,15 @@ function StockSection() {
   const positiveM3 = sizes.reduce((s, r) => s + Math.max(r.m3, 0), 0);
 
   return (
-    <section className="mt-10">
-      <SectionHeading>Stock d'avivés</SectionHeading>
+    <section className="min-w-0">
+      <SectionHeading right={<MoreLink to="/stock">Stock</MoreLink>}>Stock par taille</SectionHeading>
       {inventory.isError ? (
         <QueryError error={inventory.error} onRetry={() => inventory.refetch()}>
           Impossible de charger le stock
         </QueryError>
       ) : !inventory.data ? (
         <div className={`${cardCls} p-5`} aria-hidden>
-          <SkeletonLine className="w-1/4" />
-          <SkeletonLine className="mt-3 h-7 w-1/3" />
-          <SkeletonLine className="mt-6 w-full" />
+          <SkeletonLine className="w-full" />
           <SkeletonLine className="mt-3 w-5/6" />
           <SkeletonLine className="mt-3 w-2/3" />
         </div>
@@ -683,88 +1171,52 @@ function StockSection() {
               pièces qu'il n'en est entré. Le détail est dans la page Stock.
             </Notice>
           )}
-          <div className={`${cardCls} grid overflow-hidden lg:grid-cols-[17rem_minmax(0,1fr)]`}>
-            {/* Le total ouvre la page ; le tableau reste un tableau (un lien
-                qui l'engloberait le lirait d'une traite au lecteur d'écran). */}
-            <Link
-              to="/stock"
-              className={`group border-b border-brand-100 p-5 transition-colors duration-150 hover:bg-brand-50 active:bg-brand-100 lg:border-b-0 lg:border-r ${FOCUS} focus-visible:-outline-offset-2`}
-            >
-              <div className="flex items-center gap-2 text-sm text-brand-600">
-                <span className="min-w-0 flex-1 truncate">En stock, toutes tailles</span>
-                <IconArrowRight
-                  width={16}
-                  height={16}
-                  className="shrink-0 text-brand-500 transition-transform duration-150 ease-out group-hover:translate-x-0.5 motion-reduce:transition-none"
-                />
-              </div>
-              <div className="mt-1 text-3xl font-semibold leading-tight tracking-tight tabular-nums text-brand-900">
-                {fmtM3(stockM3)}
-              </div>
-              <dl className="mt-4 space-y-2 text-sm tabular-nums">
-                <div className="flex justify-between gap-3">
-                  <dt className="text-brand-600">Pièces</dt>
-                  <dd className="font-medium text-brand-900">{fmtInt(pieces)}</dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-brand-600">Réservé, conteneurs prévus</dt>
-                  <dd className="font-medium text-brand-900">
-                    {reserved > 0 ? fmtM3(reservedM3) : "—"}
-                  </dd>
-                </div>
-                <div className="flex justify-between gap-3 border-t border-brand-100 pt-2">
-                  <dt className="text-brand-600">Libre à empoter</dt>
-                  <dd className="font-medium text-brand-900">{fmtM3(stockM3 - reservedM3)}</dd>
-                </div>
-              </dl>
-            </Link>
-            <div className="p-5">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-xs text-brand-500">
-                    <th className="pb-2 pr-3 font-normal">Taille</th>
-                    <th className="pb-2 font-normal" aria-hidden />
-                    <th className="pb-2 pl-3 text-right font-normal">m³</th>
-                    <th className="hidden pb-2 pl-4 text-right font-normal sm:table-cell">Pièces</th>
-                    <th className="hidden pb-2 pl-4 text-right font-normal sm:table-cell">Part</th>
+          <div className={`${cardCls} p-5`}>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-brand-500">
+                  <th className="pb-2 pr-3 font-normal">Taille</th>
+                  <th className="pb-2 font-normal" aria-hidden />
+                  <th className="pb-2 pl-3 text-right font-normal">m³</th>
+                  <th className="hidden pb-2 pl-4 text-right font-normal sm:table-cell">Pièces</th>
+                  <th className="hidden pb-2 pl-4 text-right font-normal sm:table-cell">Part</th>
+                </tr>
+              </thead>
+              <tbody className="tabular-nums">
+                {sizes.map((s) => (
+                  <tr key={s.key}>
+                    <th
+                      scope="row"
+                      className="whitespace-nowrap py-1.5 pr-3 text-left font-medium text-brand-900"
+                    >
+                      {s.label}
+                    </th>
+                    {/* La barre double le chiffre : décorative pour le lecteur d'écran. */}
+                    <td className="w-full py-1.5" aria-hidden>
+                      <div className="h-2 overflow-hidden rounded-full bg-brand-100">
+                        <div
+                          className="h-full rounded-full bg-accent-500"
+                          style={{ width: `${max > 0 ? Math.max((s.m3 / max) * 100, 0) : 0}%` }}
+                        />
+                      </div>
+                    </td>
+                    <td
+                      className={`whitespace-nowrap py-1.5 pl-3 text-right font-medium ${
+                        s.m3 < -0.0005 ? "text-red-700" : "text-brand-900"
+                      }`}
+                    >
+                      {fmtDec3(s.m3)}
+                    </td>
+                    <td className="hidden whitespace-nowrap py-1.5 pl-4 text-right text-brand-600 sm:table-cell">
+                      {fmtInt(s.pieces).replace("-", "−")}
+                    </td>
+                    <td className="hidden whitespace-nowrap py-1.5 pl-4 text-right text-brand-600 sm:table-cell">
+                      {s.m3 > 0.0005 ? fmtPct((s.m3 / positiveM3) * 100, 0) : "—"}
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="tabular-nums">
-                  {sizes.map((s) => (
-                    <tr key={s.key}>
-                      <th
-                        scope="row"
-                        className="whitespace-nowrap py-1.5 pr-3 text-left font-medium text-brand-900"
-                      >
-                        {s.label}
-                      </th>
-                      {/* La barre double le chiffre : décorative pour le lecteur d'écran. */}
-                      <td className="w-full py-1.5" aria-hidden>
-                        <div className="h-2 overflow-hidden rounded-full bg-brand-100">
-                          <div
-                            className="h-full rounded-full bg-accent-500"
-                            style={{ width: `${max > 0 ? Math.max((s.m3 / max) * 100, 0) : 0}%` }}
-                          />
-                        </div>
-                      </td>
-                      <td
-                        className={`whitespace-nowrap py-1.5 pl-3 text-right font-medium ${
-                          s.m3 < -0.0005 ? "text-red-700" : "text-brand-900"
-                        }`}
-                      >
-                        {fmtDec3(s.m3)}
-                      </td>
-                      <td className="hidden whitespace-nowrap py-1.5 pl-4 text-right text-brand-600 sm:table-cell">
-                        {fmtInt(s.pieces).replace("-", "−")}
-                      </td>
-                      <td className="hidden whitespace-nowrap py-1.5 pl-4 text-right text-brand-600 sm:table-cell">
-                        {s.m3 > 0.0005 ? fmtPct((s.m3 / positiveM3) * 100, 0) : "—"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                ))}
+              </tbody>
+            </table>
           </div>
         </>
       )}
@@ -807,9 +1259,10 @@ export default function DashboardPage() {
     return { lines, closedCount: all.filter((c) => c.status !== "OPEN").length };
   }, [contracts.data, overview.data]);
 
-  const quotaError = contracts.isError ? contracts : overview.isError ? overview : null;
+  const quotaError = contracts.isError || overview.isError;
   const quotaReady = !!contracts.data && !!overview.data;
   const toCome = quotaError ? null : quotaReady ? trucksToCome(lines) : undefined;
+  const quota: QuotaState = quotaError ? null : quotaReady ? { lines, closedCount } : undefined;
   const dateLabel = today.format(new Date());
 
   return (
@@ -817,57 +1270,40 @@ export default function DashboardPage() {
       <PageHeader
         title="Tableau de bord"
         subtitle={dateLabel.charAt(0).toUpperCase() + dateLabel.slice(1)}
+        wide="dash"
       />
-      <div className="mx-auto max-w-page-wide px-4 py-6 short:py-3">
-        {/* 1. Le parc : combien de camions, à quelle étape. */}
-        {parc.isError ? (
-          <QueryError error={parc.error} onRetry={() => parc.refetch()}>
-            Impossible de charger l'état du parc
-          </QueryError>
-        ) : parc.data ? (
-          <ParcStrip parc={parc.data} toCome={toCome} />
-        ) : (
-          <SkeletonStrip />
-        )}
-
-        {/* 2. Quotas à gauche (le plus large), file du parc à droite. */}
-        <div className="mt-10 grid gap-x-8 gap-y-10 lg:grid-cols-[minmax(0,1fr)_22rem]">
-          <section className="min-w-0">
-            <SectionHeading
-              right={can("contracts.view") && <MoreLink to="/contracts">Tous les contrats</MoreLink>}
-            >
-              Quota brousse
-            </SectionHeading>
-            {quotaError ? (
-              <QueryError error={quotaError.error} onRetry={() => quotaError.refetch()}>
-                Impossible de charger les quotas des contrats
+      <div className="mx-auto max-w-page-dash px-4 py-6 short:py-3">
+        <div className={DASH_GRID}>
+          {/* Rangée 1 — le chemin du bois. */}
+          {parc.isError ? (
+            <div className="md:col-span-2 dash:col-span-4">
+              <QueryError error={parc.error} onRetry={() => parc.refetch()}>
+                Impossible de charger l'état du parc
               </QueryError>
-            ) : !quotaReady ? (
-              <SkeletonQuota />
-            ) : contracts.data!.length === 0 ? (
-              <EmptyState
-                action={
-                  can("contracts.create") ? (
-                    <Link to="/contracts?nouveau=1" className={buttonCls("primary", "md")}>
-                      <IconPlus width={16} height={16} className="-ml-0.5" />
-                      Créer un contrat
-                    </Link>
-                  ) : undefined
-                }
-              >
-                Aucun contrat pour l'instant.
-              </EmptyState>
-            ) : lines.length === 0 ? (
-              <EmptyState>
-                Aucun contrat ouvert. Les contrats clôturés restent consultables dans la page
-                Contrats.
-              </EmptyState>
-            ) : (
-              <QuotaCard lines={lines} closedCount={closedCount} />
-            )}
-          </section>
+            </div>
+          ) : parc.data ? (
+            <>
+              <ToComeCard toCome={toCome} lines={lines} received30d={parc.data.flow.received30d} />
+              <OnParcCard parc={parc.data} />
+              <SpreadCard parc={parc.data} />
+              <SawCard parc={parc.data} />
+            </>
+          ) : (
+            <SkeletonCards n={4} />
+          )}
 
-          <section className="min-w-0">
+          {/* Rangée 2 — ce qui en sort et ce qui se doit. */}
+          {can("stock.view") && <StockCard />}
+          {can("finances.view") && <IbeCard />}
+          <RunningContractsCard quota={quota} />
+          <DoneContractsCard quota={quota} />
+        </div>
+
+        {/* Le détail : stock par taille à gauche, file du parc à droite. */}
+        <div className="mt-10 grid gap-x-8 gap-y-10 lg:grid-cols-[minmax(0,1fr)_24rem]">
+          {can("stock.view") && <StockSection />}
+
+          <section className="min-w-0 lg:col-start-2">
             <SectionHeading
               right={can("etalage.view") && <MoreLink to="/etalage">Étalage</MoreLink>}
             >
@@ -886,9 +1322,6 @@ export default function DashboardPage() {
             )}
           </section>
         </div>
-
-        {/* 3. Le stock d'avivés, réparti par taille. */}
-        {can("stock.view") && <StockSection />}
       </div>
     </>
   );

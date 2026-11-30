@@ -12,6 +12,8 @@ coverage/
 
 # Dumps de la base VPS — données de production, jamais dans un dépôt public
 backups/
+# Extraits des classeurs du client (volumes, paiements) : même règle
+apps/api/scripts/data/
 # Outillage local qui porte l'adresse du VPS
 scripts/pull-db-from-vps.bat
 # Skills Claude Code vendorisées (installées, pas du code projet)

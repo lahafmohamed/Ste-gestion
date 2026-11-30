@@ -24,7 +24,7 @@ import { IconPlus, IconX } from "./icons";
 /** Quantité lisible : m³ à trois décimales, camions en entier. */
 function fmtQty(l: ComputedExpenseDTO): string {
   if (l.quantity === null) return "forfait";
-  if (l.unit === "camions") return `${fmtInt(l.quantity)} camions`;
+  if (l.unit?.startsWith("camions")) return `${fmtInt(l.quantity)} ${l.unit}`;
   return fmtM3(l.quantity);
 }
 
@@ -234,6 +234,11 @@ export default function ExpensesSection({
                     <Td>
                       <span className={l.priced ? "font-medium text-brand-900" : ""}>{l.label}</span>
                       {l.unit && <span className="ml-2 text-xs text-brand-500">par {l.unit}</span>}
+                      {Number(l.bonus) > 0 && (
+                        <span className="ml-2 text-xs text-brand-500">
+                          dont bonus {fmtFcfa(l.bonus)}
+                        </span>
+                      )}
                       <PaidBadge amount={l.amount} payment={l.payment} />
                     </Td>
                     <Td num>{fmtQty(l)}</Td>
@@ -257,7 +262,8 @@ export default function ExpensesSection({
         </Card>
         <p className="mt-2 text-xs text-brand-500">
           Quantités reprises des opérations du contrat (camions entrés, brousse, étalage Ø,
-          débité). Un prix à zéro dans les termes laisse sa ligne vide.
+          débité). SODEFOR se paie sur le quota du contrat, le sous-cubage sur les camions
+          prévus. Un prix à zéro dans les termes laisse sa ligne vide.
         </p>
       </section>
 

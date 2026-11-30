@@ -39,6 +39,7 @@ model User {
 
   importBatches ImportBatch[]
   paymentVouchers PaymentVoucher[]
+  expenseBonuses  ExpenseBonus[]
   stockMovements  StockMovement[]
 
   @@map("user")
@@ -115,6 +116,7 @@ model Contract {
   expenses       ContractExpense[]
   expensePayments ExpensePayment[]
   paymentVouchers PaymentVoucher[]
+  expenseBonuses  ExpenseBonus[]
   sales          Sale[]
   containers     Container[]
   resawOps       ResawOp[]
@@ -244,6 +246,25 @@ model PaymentVoucher {
 
   @@index([contractId])
   @@map("payment_voucher")
+}
+
+// Bonus accordé sur un poste calculé d'un contrat (Ibrahim surtout) : le prix
+// au m³ ne bouge pas, le patron ajoute une somme. Il s'additionne au dû du
+// poste (`key`) ; les bons de paiement règlent le tout sans distinction.
+model ExpenseBonus {
+  id          String   @id @default(cuid())
+  contractId  String   @map("contract_id")
+  contract    Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  key         String // ComputedExpenseDTO["key"] : IBRAHIM, TRANSPORT…
+  amount      Decimal  @db.Decimal(18, 2)
+  note        String?
+  grantedAt   DateTime @default(now()) @map("granted_at")
+  createdById String?  @map("created_by_id")
+  createdBy   User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([contractId, key])
+  @@map("expense_bonus")
 }
 
 enum MeasurementContext {

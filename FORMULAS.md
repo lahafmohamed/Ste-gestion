@@ -205,12 +205,20 @@ dépenses libres (`contract_expense`) pour ce que les prix ne prévoient pas.
 
 | Ligne | Quantité × prix |
 |-------|-----------------|
-| SODEFOR | brousse m³ × sodeforPrice |
+| SODEFOR | **quota** m³ × sodeforPrice (forfait du contrat ; brousse m³ si quota vide) — 2026-11-26 |
 | Ibrahim | étalé Ø m³ × ibrahimPrice (`truckCostCfa`) |
-| Transport · Cubage | camions entrés × prix |
+| Transport | camions entrés × transportPrice |
+| Sous-cubage | camions **prévus** × cubagePrice (facturé d'avance ; camions entrés s'ils dépassent le prévu) — 2026-11-26 |
 | Company · Export | débité m³ × prix — unité **inférée** (budget ÷ prix = débité), à confirmer |
 | 1" | m³ de 1" × oneInchPrice |
-| SODEFOR & R · SODEFOR + · Reboisement | forfaits fixes |
+| SODEFOR R · SODEFOR + · Reboisement | forfaits fixes (R = reboisement SODEFOR seul : le « SODEFOR & R » du classeur = ligne SODEFOR + SODEFOR R) |
+
+**Bonus et avance** (2026-11-26) : le patron accorde parfois une somme en plus à Ibrahim sans
+changer le prix au m³. Un bonus (`expense_bonus` : contrat, poste, montant, date, note)
+s'ajoute au dû de son poste : `dû = quantité × prix + Σ bonus`. Une avance n'est pas stockée
+à part : c'est un paiement au-delà du dû (solde négatif), possible même sur un poste encore à
+0. Elle se résorbe quand le dû monte, se reporte sur un autre contrat (bon « Report »), ou se
+solde par un bonus (page Dépenses → Comptes → « Passer en bonus »).
 
 `total = Σ calculées + Σ ajoutées`. Indépendant des dûs tiers (`fullCost`), qui restent en veille.
 

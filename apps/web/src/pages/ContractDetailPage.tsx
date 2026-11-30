@@ -25,6 +25,7 @@ import { FormError, Notice, QueryError } from "../components/ui/Feedback";
 import { inputCls } from "../components/ui/Input";
 import { SkeletonLine, SkeletonList } from "../components/ui/Skeleton";
 import Tabs from "../components/ui/Tabs";
+import CloseContractButton from "../components/CloseContractButton";
 
 // Chaîne de mesure du bois : chaque étape a son unité (billes puis billons) et
 // son cubage. Même vocabulaire que la réception (étalage → billonnage → débitage).
@@ -233,6 +234,7 @@ export default function ContractDetailPage() {
           {meta && <div className="mt-1 text-sm text-brand-600">{meta}</div>}
         </div>
         <div className="flex gap-2">
+          <CloseContractButton contract={c} />
           {can("contracts.export") && (
             <Button
               size="sm"

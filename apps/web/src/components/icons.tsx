@@ -152,6 +152,15 @@ export const IconLedger = (p: IconProps) => (
   </Base>
 );
 
+// Balance : ce qu'on doit d'un côté, ce qui est payé de l'autre (page Comptes).
+export const IconBalance = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M12 4v16M8 20h8" />
+    <path d="M5 7h14" />
+    <path d="M5 7l-2.5 6a2.5 2.5 0 0 0 5 0L5 7ZM19 7l-2.5 6a2.5 2.5 0 0 0 5 0L19 7Z" />
+  </Base>
+);
+
 // ── Icônes d'interface ────────────────────────────────────────────────
 // Remplacent les pictogrammes texte (🔒 ⚠ ✓ ✎ × ▾ →) : un emoji se dessine
 // différemment sur chaque tablette (couleur sur Android, monochrome sous

@@ -73,7 +73,7 @@ const SECTIONS: Section[] = [
     // saleLineAmountCfa) : « SODEFOR 55000 » seul ne dit pas par quoi multiplier.
     hint: "En FCFA sauf mention contraire. Chaque prix devient une ligne de l'onglet Dépenses.",
     fields: [
-      { key: "sodeforPrice", label: "SODEFOR (par m³ brousse)", kind: "decimal", ph: "55000" },
+      { key: "sodeforPrice", label: "SODEFOR (par m³ de quota)", kind: "decimal", ph: "40000" },
       { key: "ibrahimPrice", label: "Ibrahim (par m³ au diamètre)", kind: "decimal", ph: "24000" },
       { key: "transportPrice", label: "Transport (par camion)", kind: "decimal", ph: "475000" },
       { key: "cubagePrice", label: "Sous-cubage (par camion)", kind: "decimal", ph: "100000" },

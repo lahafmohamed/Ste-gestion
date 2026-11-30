@@ -2,10 +2,13 @@ import type { FastifyInstance } from "fastify";
 import { Prisma } from "@prisma/client";
 import {
   contractExpenseCreateSchema,
+  expenseBonusCreateSchema,
   expenseTransferSchema,
   paymentVoucherCreateSchema,
   voucherNumber,
+  type AccountEventDTO,
   type ComputedExpenseDTO,
+  type ExpenseBonusDTO,
   type ExpenseRowDTO,
   type PaymentVoucherDTO,
 } from "@ste/shared";
@@ -18,10 +21,23 @@ import { ensureContractOpen } from "../contract-lock.js";
 // réalisées (F7/F8) ; les dépenses imprévues s'ajoutent à la main en dessous.
 //
 // Unités (FORMULAS.md F7) :
-//   SODEFOR   × m³ brousse (ce qui sort de la forêt)
+//   SODEFOR   × m³ du quota (forfait du contrat ; m³ brousse si le quota est vide)
 //   Ibrahim   × m³ étalé Ø (cubage parc au diamètre — truckCostCfa)
-//   Transport × camions entrés          Sous-cubage × camions entrés
+//   Transport × camions entrés          Sous-cubage × camions prévus
 //   1"        × m³ de 1" débité
+// Sous-cubage : facturé d'avance sur tout le contrat (compte Ibrahim du client :
+// 46 × 115 000 au 057 alors que 22 camions étaient entrés) — décidé le
+// 2026-11-26. Les camions entrés ne comptent que s'ils dépassent le prévu.
+// SODEFOR : même logique, payé sur le quota signé et non sur la brousse sortie
+// (« FULL COST ANALYSIS » du client : 2 000 m³ × 40 000 au 030 pour 2 254 m³
+// exploités) — décidé le 2026-11-26. Ses frais (R, +, reboisement) sont des
+// forfaits à part, repris du classeur.
+//
+// Bonus (2026-11-26) : le patron ajoute parfois une somme à Ibrahim sans
+// toucher au prix au m³. Un bonus (`expense_bonus`) s'additionne au dû de son
+// poste. Une avance n'a pas de table : c'est un paiement au-delà du dû — même
+// sur un poste encore à zéro —, résorbé quand le dû monte, reporté sur un autre
+// contrat, ou soldé par un bonus.
 // Company / Export retirés des paramètres de prix (2026-10-21) : plus de ligne.
 // Frais SODEFOR (R, +, reboisement) retirés de la fiche (2026-10-26) : la ligne
 // ne reste que si le contrat en avait un montant ou un règlement (historique).
@@ -75,6 +91,8 @@ async function contractQuantities(contractId: string) {
 
 type PricedContract = {
   id: string;
+  quotaM3: Prisma.Decimal;
+  trucksPlanned: number;
   sodeforPrice: Prisma.Decimal;
   ibrahimPrice: Prisma.Decimal;
   transportPrice: Prisma.Decimal;
@@ -85,7 +103,10 @@ type PricedContract = {
   feeReforestation: Prisma.Decimal;
 };
 
-type ComputedLine = ComputedExpenseDTO & { vouchers: { id: string; number: string }[] };
+type ComputedLine = ComputedExpenseDTO & {
+  vouchers: { id: string; number: string }[];
+  bonuses: ExpenseBonusDTO[];
+};
 
 /** Libellés des postes calculés — repris sur les lignes des bons. */
 const COMPUTED_LABELS: Record<ComputedExpenseDTO["key"], string> = {
@@ -94,21 +115,37 @@ const COMPUTED_LABELS: Record<ComputedExpenseDTO["key"], string> = {
   TRANSPORT: "Transport",
   CUBAGE: "Sous-cubage",
   ONE_INCH: "1\"",
-  FEE_SODEFOR_R: "SODEFOR & R",
+  FEE_SODEFOR_R: "SODEFOR R",
   FEE_SODEFOR_PLUS: "SODEFOR +",
   FEE_REFORESTATION: "Reboisement",
 };
 
 /** Lignes calculées d'un contrat (prix × quantités réalisées), paiements cumulés joints. */
 async function computedLines(contract: PricedContract): Promise<ComputedLine[]> {
-  const [q, payments] = await Promise.all([
+  const [q, payments, bonuses] = await Promise.all([
     contractQuantities(contract.id),
     prisma.expensePayment.findMany({
       where: { contractId: contract.id, key: { not: null } },
       orderBy: { paidAt: "asc" },
       select: { key: true, amount: true, paidAt: true, voucher: { select: { id: true, seq: true } } },
     }),
+    prisma.expenseBonus.findMany({
+      where: { contractId: contract.id },
+      orderBy: { grantedAt: "asc" },
+      select: { id: true, key: true, amount: true, grantedAt: true, note: true },
+    }),
   ]);
+  const bonusByKey = new Map<string, ExpenseBonusDTO[]>();
+  for (const b of bonuses) {
+    const list = bonusByKey.get(b.key) ?? [];
+    list.push({
+      id: b.id,
+      amount: Number(b.amount).toFixed(2),
+      grantedAt: b.grantedAt.toISOString(),
+      note: b.note,
+    });
+    bonusByKey.set(b.key, list);
+  }
   const paidByKey = new Map<
     string,
     { amount: number; paidAt: Date; vouchers: { id: string; number: string }[] }
@@ -133,8 +170,10 @@ async function computedLines(contract: PricedContract): Promise<ComputedLine[]> 
   ) => {
     const price = Number(unitPrice);
     const p = paidByKey.get(key);
-    if (key.startsWith("FEE_") && price === 0 && !p) return;
-    const amount = quantity === null ? price : quantity * price;
+    const granted = bonusByKey.get(key) ?? [];
+    if (key.startsWith("FEE_") && price === 0 && !p && granted.length === 0) return;
+    const bonus = granted.reduce((s, b) => s + Number(b.amount), 0);
+    const amount = (quantity === null ? price : quantity * price) + bonus;
     computed.push({
       key,
       label: COMPUTED_LABELS[key],
@@ -142,16 +181,30 @@ async function computedLines(contract: PricedContract): Promise<ComputedLine[]> 
       unit,
       unitPrice: price.toFixed(2),
       amount: amount.toFixed(2),
+      bonus: bonus.toFixed(2),
       priced: price > 0,
       payment: p ? { amount: p.amount.toFixed(2), paidAt: p.paidAt.toISOString() } : null,
       vouchers: p?.vouchers ?? [],
+      bonuses: granted,
     });
   };
 
-  line("SODEFOR", q.brousseM3, "m³ brousse", contract.sodeforPrice);
+  const quota = Number(contract.quotaM3);
+  line(
+    "SODEFOR",
+    quota > 0 ? quota : q.brousseM3,
+    quota > 0 ? "m³ de quota" : "m³ brousse",
+    contract.sodeforPrice
+  );
   line("IBRAHIM", q.diaM3, "m³ diamètre", contract.ibrahimPrice);
   line("TRANSPORT", q.trucksEntered, "camions", contract.transportPrice);
-  line("CUBAGE", q.trucksEntered, "camions", contract.cubagePrice);
+  const planned = contract.trucksPlanned > q.trucksEntered;
+  line(
+    "CUBAGE",
+    planned ? contract.trucksPlanned : q.trucksEntered,
+    planned ? "camions prévus" : "camions",
+    contract.cubagePrice
+  );
   line("ONE_INCH", q.oneInchM3, "m³ de 1\"", contract.oneInchPrice);
   line("FEE_SODEFOR_R", null, null, contract.feeSodeforR);
   line("FEE_SODEFOR_PLUS", null, null, contract.feeSodeforPlus);
@@ -182,10 +235,11 @@ function qtyDetail(l: ComputedExpenseDTO): string {
   if (l.quantity === null) return "forfait";
   const n = Number(l.quantity);
   const v =
-    l.unit === "camions"
+    l.unit?.startsWith("camions")
       ? n.toLocaleString("fr-FR", { maximumFractionDigits: 0 })
       : n.toLocaleString("fr-FR", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
-  return `${v} ${l.unit}`;
+  const bonus = Number(l.bonus);
+  return `${v} ${l.unit}` + (bonus > 0 ? ` · dont bonus ${bonus.toLocaleString("fr-FR")} FCFA` : "");
 }
 
 export async function expenseRoutes(app: FastifyInstance) {
@@ -210,7 +264,7 @@ export async function expenseRoutes(app: FastifyInstance) {
       };
     });
 
-    const computed: ComputedExpenseDTO[] = lines.map(({ vouchers: _v, ...l }) => l);
+    const computed: ComputedExpenseDTO[] = lines.map(({ vouchers: _v, bonuses: _b, ...l }) => l);
     const computedTotal = computed.reduce((s, l) => s + Number(l.amount), 0);
     const extraTotal = extra.reduce((s, e) => s + Number(e.amount), 0);
 
@@ -225,8 +279,9 @@ export async function expenseRoutes(app: FastifyInstance) {
   });
 
   // ── Toutes les dépenses, tous contrats (page Dépenses) ──────────────────
-  // Postes calculés à montant nul (prix non renseigné, rien de réalisé) omis :
-  // rien à payer. Un poste payé reste listé même si son montant retombe à 0.
+  // Postes calculés sans prix omis : rien à payer. Un poste au prix renseigné
+  // reste listé même à 0 (rien de réalisé) — on peut y verser une avance —, et
+  // un poste payé reste listé si son montant retombe à 0.
   app.get("/expenses", async () => {
     const contracts = await prisma.contract.findMany({
       orderBy: { createdAt: "desc" },
@@ -246,7 +301,7 @@ export async function expenseRoutes(app: FastifyInstance) {
         const rows: ExpenseRowDTO[] = [];
         for (const l of await computedLines(c)) {
           const amount = Number(l.amount);
-          if (amount <= 0 && !l.payment) continue;
+          if (amount <= 0 && !l.payment && !l.priced) continue;
           const paid = l.payment ? Number(l.payment.amount) : 0;
           rows.push({
             rowId: `c:${c.id}:${l.key}`,
@@ -264,6 +319,7 @@ export async function expenseRoutes(app: FastifyInstance) {
             paidAmount: l.payment?.amount ?? null,
             due: dueOf(amount, paid).toFixed(2),
             vouchers: l.vouchers,
+            bonuses: l.bonuses,
           });
         }
         for (const e of c.expenses) {
@@ -287,12 +343,99 @@ export async function expenseRoutes(app: FastifyInstance) {
             paidAmount: p ? p.amount.toFixed(2) : null,
             due: dueOf(amount, p?.amount ?? 0).toFixed(2),
             vouchers: [...vouchers].map(([id, number]) => ({ id, number })),
+            bonuses: [],
           });
         }
         return rows;
       })
     );
     return perContract.flat();
+  });
+
+  // ── Relevé des comptes (page Comptes) ───────────────────────────────────
+  // Chaque ligne de bon telle quelle (jambes signées des reports comprises :
+  // la liste des bons, elle, perd la jambe négative) et chaque bonus, du plus
+  // ancien au plus récent. Le client y ajoute le dû calculé du jour pour
+  // retomber sur le solde de /expenses.
+  app.get("/expense-ledger", async () => {
+    const [payments, bonuses] = await Promise.all([
+      prisma.expensePayment.findMany({
+        select: {
+          id: true,
+          key: true,
+          amount: true,
+          paidAt: true,
+          contractId: true,
+          contract: { select: { code: true } },
+          expense: { select: { label: true } },
+          voucher: {
+            select: {
+              seq: true,
+              method: true,
+              reference: true,
+              note: true,
+              payments: {
+                select: { id: true, contractId: true, contract: { select: { code: true } } },
+              },
+            },
+          },
+        },
+      }),
+      prisma.expenseBonus.findMany({
+        select: {
+          id: true,
+          key: true,
+          amount: true,
+          grantedAt: true,
+          note: true,
+          contractId: true,
+          contract: { select: { code: true } },
+        },
+      }),
+    ]);
+
+    const labelOf = (key: string) => COMPUTED_LABELS[key as ComputedExpenseDTO["key"]] ?? key;
+    const events: (AccountEventDTO & { seq: number })[] = [];
+    for (const p of payments) {
+      const transfer = p.voucher.method === "CREDIT";
+      const other = transfer ? p.voucher.payments.find((x) => x.id !== p.id) : undefined;
+      events.push({
+        id: p.id,
+        kind: transfer ? "transfer" : "payment",
+        key: (p.key as ComputedExpenseDTO["key"] | null) ?? null,
+        label: p.key ? labelOf(p.key) : (p.expense?.label ?? "Dépense"),
+        contractId: p.contractId,
+        contractCode: p.contract.code,
+        date: p.paidAt.toISOString(),
+        amount: Number(p.amount).toFixed(2),
+        voucherNumber: voucherNumber(p.voucher.seq),
+        method: p.voucher.method,
+        reference: p.voucher.reference,
+        note: p.voucher.note,
+        counterpart: other ? { contractId: other.contractId, contractCode: other.contract.code } : null,
+        seq: p.voucher.seq,
+      });
+    }
+    for (const b of bonuses) {
+      events.push({
+        id: b.id,
+        kind: "bonus",
+        key: b.key as ComputedExpenseDTO["key"],
+        label: labelOf(b.key),
+        contractId: b.contractId,
+        contractCode: b.contract.code,
+        date: b.grantedAt.toISOString(),
+        amount: Number(b.amount).toFixed(2),
+        voucherNumber: null,
+        method: null,
+        reference: null,
+        note: b.note,
+        counterpart: null,
+        seq: 0,
+      });
+    }
+    events.sort((a, b) => a.date.localeCompare(b.date) || a.seq - b.seq);
+    return events.map(({ seq: _s, ...e }): AccountEventDTO => e);
   });
 
   // ── Bons de paiement ────────────────────────────────────────────────────
@@ -426,7 +569,7 @@ export async function expenseRoutes(app: FastifyInstance) {
     const credit = -dueOf(Number(line.amount), Number(line.payment?.amount ?? 0));
     if (credit < amount) {
       return reply.code(409).send({
-        error: `${line.label} : ${from.code} ne nous doit que ${credit.toFixed(0)} FCFA`,
+        error: `${line.label} : ${from.code} n'a que ${credit.toFixed(0)} FCFA d'avance`,
       });
     }
 
@@ -453,6 +596,42 @@ export async function expenseRoutes(app: FastifyInstance) {
       },
     });
     return reply.code(201).send({ id: voucher.id, number: voucherNumber(voucher.seq) });
+  });
+
+  // Bonus sur un poste calculé : s'ajoute au dû du poste sur ce contrat. Pas de
+  // verrou de contrat, comme les bons : on solde souvent un contrat clôturé.
+  app.post("/expense-bonuses", async (req, reply) => {
+    const parsed = expenseBonusCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const d = parsed.data;
+    if (!(Number(d.amount) > 0)) return reply.code(400).send({ error: "Montant du bonus requis" });
+    const contract = await prisma.contract.findUnique({
+      where: { id: d.contractId },
+      select: { id: true },
+    });
+    if (!contract) return reply.code(404).send({ error: "Contrat introuvable" });
+    const bonus = await prisma.expenseBonus.create({
+      data: {
+        contractId: d.contractId,
+        key: d.key,
+        amount: d.amount,
+        grantedAt: d.grantedAt,
+        note: d.note || null,
+        createdById: req.user.sub,
+      },
+    });
+    return reply.code(201).send({ id: bonus.id });
+  });
+
+  // Retirer un bonus : le dû du poste redescend ; ce qui a été payé reste payé
+  // (et repasse en avance si le dû ne le couvre plus).
+  app.delete<{ Params: { id: string } }>("/expense-bonuses/:id", async (req, reply) => {
+    const b = await prisma.expenseBonus.findUnique({ where: { id: req.params.id } });
+    if (!b) return reply.code(404).send({ error: "Bonus introuvable" });
+    await prisma.expenseBonus.delete({ where: { id: b.id } });
+    return reply.code(204).send();
   });
 
   // Annuler un bon : ses lignes partent en cascade, les dépenses retrouvent

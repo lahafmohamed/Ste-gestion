@@ -1,6 +1,7 @@
 import type {
   AccountEntryCreateInput,
   AccountEntryDTO,
+  AccountEventDTO,
   AccountSuggestionDTO,
   ContractAccountDTO,
   ContractDTO,
@@ -14,6 +15,7 @@ import type {
   ContractExpenseCreateInput,
   ContractExpenseDTO,
   ContractExpensesDTO,
+  ExpenseBonusCreateInput,
   ExpenseRowDTO,
   ExpenseTransferInput,
   PaymentVoucherCreateInput,
@@ -273,6 +275,12 @@ export const expensesApi = {
   remove: (id: string) => req<void>(`/contract-expenses/${id}`, { method: "DELETE" }),
   /** Toutes les dépenses, tous contrats (page Dépenses). */
   all: () => req<ExpenseRowDTO[]>("/expenses"),
+  /** Relevé daté des comptes : règlements, reports, bonus (page Comptes). */
+  ledger: () => req<AccountEventDTO[]>("/expense-ledger"),
+  /** Bonus accordé sur un poste calculé : s'ajoute à son dû. */
+  addBonus: (data: ExpenseBonusCreateInput) =>
+    req<{ id: string }>("/expense-bonuses", { method: "POST", body: JSON.stringify(data) }),
+  removeBonus: (id: string) => req<void>(`/expense-bonuses/${id}`, { method: "DELETE" }),
 };
 
 /** Bons de paiement : un contrat, plusieurs de ses dépenses réglées d'un coup. */

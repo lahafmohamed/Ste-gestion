@@ -37,6 +37,7 @@ const RULES: Rule[] = [
   },
   { method: "GET", pattern: new RegExp(`^/contracts/${ID}/expenses$`), permission: "finances.view" },
   { method: "GET", pattern: /^\/expenses$/, permission: "finances.view" },
+  { method: "GET", pattern: /^\/expense-ledger$/, permission: "finances.view" },
   { method: "GET", pattern: /^\/payment-vouchers$/, permission: "finances.view" },
   { method: "GET", pattern: /^\/parties(\/|$)/, permission: "compta.view" },
   { method: "GET", pattern: /^\/account-entries(\/|$)/, permission: "compta.view" },
@@ -127,6 +128,12 @@ const RULES: Rule[] = [
   { method: "POST", pattern: /^\/contract-expenses$/, permission: "finances.edit" },
   { method: "POST", pattern: /^\/payment-vouchers$/, permission: "finances.edit" },
   { method: "POST", pattern: /^\/expense-transfers$/, permission: "finances.edit" },
+  { method: "POST", pattern: /^\/expense-bonuses$/, permission: "finances.edit" },
+  {
+    method: "DELETE",
+    pattern: new RegExp(`^/expense-bonuses/${ID}$`),
+    permission: "finances.edit",
+  },
   {
     method: "DELETE",
     pattern: new RegExp(`^/payment-vouchers/${ID}$`),

@@ -921,7 +921,25 @@ export type ParcOverviewDTO = {
   /** Billons non sciés (même total que la page Stock). */
   parcM3: string;
   parcBillons: number;
+  /** Même billons, répartis par circonférence (colonnes ≥ 85 / < 85 cm du Stock). */
+  parcGte85M3: string;
+  parcLt85M3: string;
+  /** Arrivée du plus ancien camion qui a encore des billons au parc. */
+  parcOldestArrivedAt: string | null;
   queue: ParcQueueTruckDTO[];
+  /** Débit du parc, tous contrats (jour et mois civils, heure du serveur). */
+  flow: {
+    /** Camions reçus au portail. */
+    receivedToday: number;
+    receivedMonth: number;
+    /** 30 derniers jours glissants : le rythme d'arrivée. */
+    received30d: number;
+    /** Camions cubés (premier relevé diamètre) dans le mois. */
+    spreadMonth: number;
+    /** Sessions de débitage du mois et volume d'avivés produit. */
+    sawnRunsMonth: number;
+    sawnM3Month: string;
+  };
 };
 
 // ── Dépenses du contrat ───────────────────────────────────────────────
@@ -967,7 +985,10 @@ export type ComputedExpenseDTO = {
   /** Unité de la quantité (« m³ brousse », « camions »…) ; null pour un forfait. */
   unit: string | null;
   unitPrice: string;
+  /** Dû du poste : quantité × prix, plus les bonus accordés. */
   amount: string;
+  /** Part de `amount` venue des bonus (« 0.00 » sans bonus). */
+  bonus: string;
   /** false tant que le prix n'est pas renseigné dans les termes (montant 0). */
   priced: boolean;
   /** Paiements cumulés (bons) : montant réglé, dernier règlement ; null = rien payé. */
@@ -1024,7 +1045,30 @@ export type ExpenseRowDTO = {
   due: string;
   /** Bons qui l'ont réglée (traçabilité dépense → bon). */
   vouchers: { id: string; number: string }[];
+  /** Bonus accordés sur ce poste (déjà comptés dans `amount`) ; vide pour une dépense ajoutée. */
+  bonuses: ExpenseBonusDTO[];
 };
+
+// ── Bonus sur un poste calculé ────────────────────────────────────────
+// Le prix au m³ reste celui de la fiche ; le patron accorde parfois une somme
+// en plus (Ibrahim). Le bonus s'ajoute au dû du poste sur ce contrat. Une
+// avance, elle, n'est qu'un paiement au-delà du dû : elle se résorbe quand le
+// dû monte, se reporte sur un autre contrat, ou se solde par un bonus.
+export type ExpenseBonusDTO = {
+  id: string;
+  amount: string;
+  grantedAt: string;
+  note: string | null;
+};
+
+export const expenseBonusCreateSchema = z.object({
+  contractId: z.string().min(1),
+  key: z.enum(EXPENSE_KEYS),
+  amount: decimalString,
+  grantedAt: z.coerce.date(),
+  note: z.string().trim().max(300).optional(),
+});
+export type ExpenseBonusCreateInput = z.infer<typeof expenseBonusCreateSchema>;
 
 /** Modes choisis sur un bon saisi. CREDIT (report) n'est posé que par un transfert. */
 export const PAYMENT_METHODS = ["CASH", "CHEQUE", "TRANSFER", "MOBILE_MONEY"] as const;
@@ -1034,7 +1078,7 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   CHEQUE: "Chèque",
   TRANSFER: "Virement",
   MOBILE_MONEY: "Mobile money",
-  CREDIT: "Report de trop-payé",
+  CREDIT: "Report d'avance",
 };
 
 /**
@@ -1055,6 +1099,35 @@ export const expenseTransferSchema = z
     path: ["toContractId"],
   });
 export type ExpenseTransferInput = z.infer<typeof expenseTransferSchema>;
+
+// ── Relevé des comptes (page Comptes) ─────────────────────────────────
+// Mouvements datés d'un compte : règlements (bons), reports d'avance et bonus.
+// Le dû d'un poste calculé n'a pas de date (m³ × prix, recalculé à la volée) :
+// le relevé part du dû calculé à ce jour, ajoute les bonus, retire les
+// règlements, et finit sur le solde du compte.
+export type AccountEventDTO = {
+  id: string;
+  kind: "payment" | "transfer" | "bonus";
+  /** Poste calculé ; null = dépense ajoutée à la main. */
+  key: ComputedExpenseDTO["key"] | null;
+  /** Libellé du compte, ou de la dépense ajoutée. */
+  label: string;
+  contractId: string;
+  contractCode: string;
+  date: string;
+  /**
+   * Signé. Règlement : montant payé (> 0). Report : − sur le contrat source,
+   * + sur la cible (les deux jambes s'annulent sur le compte). Bonus : ajouté
+   * au dû (> 0).
+   */
+  amount: string;
+  voucherNumber: string | null;
+  method: PaymentMethod | null;
+  reference: string | null;
+  note: string | null;
+  /** Report : l'autre contrat (cible pour la jambe −, source pour la jambe +). */
+  counterpart: { contractId: string; contractCode: string } | null;
+};
 
 /** Numéro affiché d'un bon : BP-0012. */
 export function voucherNumber(seq: number): string {

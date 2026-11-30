@@ -15,6 +15,13 @@ export default {
         // Téléphone en paysage (~360px de haut) : le chrome vertical (header,
         // paddings) se compacte pour laisser la place à la saisie.
         short: { raw: "(max-height: 480px)" },
+        // Tableau de bord : quatre cartes par rangée dès ~1360 px. Écran
+        // nommé : une variante min-[…] arbitraire se trie mal à côté d'un
+        // écran « raw » (short) et perd contre md:.
+        dash: "1360px",
+        // Icônes des onglets de l'en-tête : onze onglets avec icônes ne
+        // tiennent qu'à partir de ~1650 px (mesuré : débordement à 1536).
+        navicons: "1720px",
       },
       fontFamily: {
         // Inter (variable, auto-hébergée via @fontsource — l'app tourne hors
@@ -106,6 +113,9 @@ export default {
         // 48rem reste la règle pour la saisie ; 72rem évite le vide latéral
         // sur desktop quand la page est faite de tables et de cartes.
         "page-wide": "72rem",
+        // Tableau de bord : deux rangées de quatre cartes ; à 72rem une
+        // carte n'a que ~17rem, trop peu pour deux chiffres côte à côte.
+        "page-dash": "96rem",
       },
       spacing: {
         // Hauteur du header fixe — sert à h-*, pt-*, top-* et scroll-mt-*.

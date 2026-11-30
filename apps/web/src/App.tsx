@@ -21,6 +21,7 @@ import StockPage from "./pages/StockPage";
 import VentesPage from "./pages/VentesPage";
 import EmpotagePage from "./pages/EmpotagePage";
 import ComptaPage from "./pages/ComptaPage";
+import ComptesPage from "./pages/ComptesPage";
 import DepensesPage from "./pages/DepensesPage";
 import RapportPage from "./pages/RapportPage";
 import TruckDetailPage from "./pages/TruckDetailPage";
@@ -124,6 +125,7 @@ export default function App() {
               <Route path="/compta" element={<Guard perm="compta.view"><ComptaPage /></Guard>} />
             )}
             <Route path="/depenses" element={<Guard perm="finances.view"><DepensesPage /></Guard>} />
+            <Route path="/comptes" element={<Guard perm="finances.view"><ComptesPage /></Guard>} />
             {FEATURES.report && (
               <Route path="/rapport" element={<Guard perm="rapport.view"><RapportPage /></Guard>} />
             )}

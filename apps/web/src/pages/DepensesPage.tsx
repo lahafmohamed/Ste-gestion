@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  EXPENSE_KEYS,
   PAYMENT_METHOD_LABELS,
   PAYMENT_METHODS,
   type ExpenseRowDTO,
@@ -19,9 +18,10 @@ import { EmptyState, FormError, Notice, QueryError } from "../components/ui/Feed
 import Input, { Field } from "../components/ui/Input";
 import SelectField from "../components/ui/SelectField";
 import { SkeletonList } from "../components/ui/Skeleton";
-import { TableWrap, Td, Th } from "../components/ui/Table";
+import { Td, Th } from "../components/ui/Table";
 import Tabs from "../components/ui/Tabs";
-import { IconCheck, IconChevronDown, IconPlus } from "../components/icons";
+import { IconCheck, IconPlus } from "../components/icons";
+import { fmtDate, parseAmount } from "../components/ExpenseAccounts";
 import { expensesApi, vouchersApi } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { fmtFcfa, normalizeDecimal, todayISO } from "../lib/format";
@@ -32,9 +32,12 @@ import { fmtFcfa, normalizeDecimal, todayISO } from "../lib/format";
 // l'a réglée. Deux familles côte à côte : les postes calculés (prix ×
 // quantités) et les dépenses ajoutées à la main. Un poste calculé payé dont
 // les quantités ont bougé depuis repasse « à payer » pour l'écart seul.
+// Les comptes (solde par poste, tous contrats) vivent sur la page Comptes ;
+// elle renvoie ici par `?payer=<contrat>` (formulaire de bon ouvert) et
+// `?vue=bons`.
 
 type Filter = "due" | "paid" | "all";
-type Tab = "depenses" | "bons" | "comptes";
+type Tab = "depenses" | "bons";
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: "due", label: "À payer" },
@@ -45,7 +48,6 @@ const FILTERS: { key: Filter; label: string }[] = [
 const TABS = [
   { key: "depenses", label: "Dépenses" },
   { key: "bons", label: "Bons de paiement" },
-  { key: "comptes", label: "Comptes" },
 ] as const;
 
 const METHOD_OPTIONS = PAYMENT_METHODS.map((m) => ({ value: m, label: PAYMENT_METHOD_LABELS[m] }));
@@ -54,25 +56,18 @@ function isDue(r: ExpenseRowDTO): boolean {
   return Number(r.due) > 0;
 }
 
-function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("fr-FR");
-}
-
-/** Montant tapé → nombre (virgule acceptée) ; NaN si vide. */
-function parseAmount(v: string): number {
-  return v.trim() === "" ? NaN : Number(v.replace(",", "."));
-}
-
 function Status({ r }: { r: ExpenseRowDTO }) {
-  if (!r.paidAt) return <Badge tone="amber">À payer</Badge>;
   const due = Number(r.due);
+  // Poste au prix renseigné mais rien de réalisé : rien à payer, avance possible.
+  if (!r.paidAt)
+    return due > 0 ? <Badge tone="amber">À payer</Badge> : <Badge tone="brand">Rien dû</Badge>;
   const paid = `Payé ${fmtFcfa(r.paidAmount ?? 0)}`;
   return (
     <span className="inline-flex flex-col items-end gap-0.5">
       {due > 0 ? (
         <Badge tone="amber">Reste {fmtFcfa(due)}</Badge>
       ) : due < 0 ? (
-        <Badge tone="parc">Payé +{fmtFcfa(-due)}</Badge>
+        <Badge tone="parc">Avance {fmtFcfa(-due)}</Badge>
       ) : (
         <Badge tone="parc">Payé le {fmtDate(r.paidAt)}</Badge>
       )}
@@ -87,7 +82,8 @@ function Status({ r }: { r: ExpenseRowDTO }) {
 // ── Formulaire « Nouveau bon » ──────────────────────────────────────────
 // Contrat d'abord, puis ses dépenses. Chaque ligne cochée porte le montant
 // réellement payé : proposé au reste dû, modifiable — on paie parfois moins
-// (le reste reste à payer), parfois plus (Ibrahim).
+// (le reste reste à payer), parfois plus : le surplus est une avance, même sur
+// un poste où rien n'est encore dû.
 
 function VoucherForm({
   rows,
@@ -267,8 +263,10 @@ function VoucherForm({
                             {isDue(r)
                               ? `Reste dû ${fmtFcfa(r.due)}`
                               : Number(r.due) < 0
-                                ? `Déjà payé +${fmtFcfa(-Number(r.due))}`
-                                : "Réglée"}
+                                ? `Avance en cours ${fmtFcfa(-Number(r.due))}`
+                                : r.paidAt
+                                  ? "Réglée"
+                                  : "Rien dû pour l'instant"}
                             {r.paidAmount && ` · déjà payé ${fmtFcfa(r.paidAmount)}`}
                           </span>
                         </span>
@@ -280,7 +278,7 @@ function VoucherForm({
                           value={on ? amounts.get(r.rowId)! : ""}
                           // Taper un montant coche la ligne.
                           onChange={(e) => setAmount(r, e.target.value)}
-                          placeholder={isDue(r) ? String(Number(r.due)) : "Montant"}
+                          placeholder={isDue(r) ? String(Number(r.due)) : "Avance"}
                           aria-label={`Montant payé — ${r.label}`}
                           className="text-right tabular-nums"
                         />
@@ -291,7 +289,7 @@ function VoucherForm({
                         )}
                         {on && gap <= -1 && (
                           <span className="mt-0.5 text-xs text-parc-800">
-                            +{fmtFcfa(-gap)} au-delà
+                            dont {fmtFcfa(-gap)} d'avance
                           </span>
                         )}
                       </div>
@@ -462,382 +460,27 @@ function VoucherList({ contractId, canEdit }: { contractId: string; canEdit: boo
   );
 }
 
-// ── Onglet Comptes ──────────────────────────────────────────────────────
-// Un compte par poste fixe (SODEFOR, Ibrahim, Transport…), suivi sur tous les
-// contrats : dû cumulé, payé cumulé, solde. Solde positif = on lui doit ;
-// négatif (payé au-delà, Ibrahim) = il nous doit. Dérivé des lignes de la
-// page : rien de stocké en plus.
-
-type Account = {
-  key: string;
-  label: string;
-  rows: ExpenseRowDTO[];
-  amount: number;
-  paid: number;
-  balance: number;
-};
-
-function buildAccounts(rows: ExpenseRowDTO[]): Account[] {
-  const byKey = new Map<string, ExpenseRowDTO[]>();
-  for (const r of rows) {
-    if (r.kind !== "computed" || !r.key) continue;
-    const g = byKey.get(r.key);
-    if (g) g.push(r);
-    else byKey.set(r.key, [r]);
-  }
-  return EXPENSE_KEYS.flatMap((key) => {
-    const g = byKey.get(key);
-    if (!g) return [];
-    const amount = g.reduce((s, r) => s + Number(r.amount), 0);
-    const paid = g.reduce((s, r) => s + Number(r.paidAmount ?? 0), 0);
-    const balance = Math.abs(amount - paid) < 1 ? 0 : amount - paid;
-    return [{ key, label: g[0].label, rows: g, amount, paid, balance }];
-  });
-}
-
-function BalanceBadge({ balance, size }: { balance: number; size?: "sm" | "md" }) {
-  if (balance > 0)
-    return (
-      <Badge tone="amber" size={size}>
-        On lui doit {fmtFcfa(balance)}
-      </Badge>
-    );
-  if (balance < 0)
-    return (
-      <Badge tone="parc" size={size}>
-        Il nous doit {fmtFcfa(-balance)}
-      </Badge>
-    );
-  return (
-    <Badge tone="brand" size={size}>
-      À jour
-    </Badge>
-  );
-}
-
-// ── Report d'un trop-payé ───────────────────────────────────────────────
-// Le compte « nous doit » sur un contrat (payé au-delà) et « on lui doit » sur
-// un autre : on reporte le crédit plutôt que de se faire rembourser. Même
-// poste des deux côtés ; le bon créé (mode Report) trace l'opération.
-
-function TransferForm({
-  label,
-  from,
-  targets,
-  onDone,
-  onCancel,
-}: {
-  label: string;
-  /** Ligne source : son `due` est négatif (crédit). */
-  from: ExpenseRowDTO;
-  /** Lignes du même compte où il reste à payer. */
-  targets: ExpenseRowDTO[];
-  onDone: (number: string) => void;
-  onCancel: () => void;
-}) {
-  const qc = useQueryClient();
-  const credit = -Number(from.due);
-  const [toContractId, setToContractId] = useState(targets[0]?.contractId ?? "");
-  const target = targets.find((t) => t.contractId === toContractId);
-  const [amount, setAmount] = useState(() =>
-    String(Math.min(credit, Number(targets[0]?.due ?? credit)))
-  );
-  const [date, setDate] = useState(todayISO());
-  const [note, setNote] = useState("");
-  const [error, setError] = useState<string | null>(null);
-
-  const transfer = useMutation({
-    mutationFn: vouchersApi.transfer,
-    onSuccess: (v) => {
-      qc.invalidateQueries({ queryKey: ["expenses"] });
-      qc.invalidateQueries({ queryKey: ["vouchers"] });
-      onDone(v.number);
-    },
-    onError: (e: Error) => setError(e.message),
-  });
-
-  function pickTarget(id: string) {
-    setToContractId(id);
-    const t = targets.find((x) => x.contractId === id);
-    if (t) setAmount(String(Math.min(credit, Number(t.due))));
-  }
-
-  function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    const n = parseAmount(amount);
-    if (!(n > 0)) return setError("Montant requis");
-    if (n > credit + 0.5) return setError(`${from.contractCode} ne nous doit que ${fmtFcfa(credit)}`);
-    if (!toContractId) return setError("Choisir le contrat cible");
-    transfer.mutate({
-      key: from.key!,
-      fromContractId: from.contractId,
-      toContractId,
-      amount: String(n),
-      transferredAt: new Date(`${date}T12:00:00`),
-      note: note.trim() || undefined,
-    });
-  }
-
-  return (
-    <form
-      onSubmit={submit}
-      className="mt-3 rounded-lg bg-brand-50 p-3 ring-1 ring-inset ring-brand-100"
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="text-sm font-medium text-brand-900">
-          Reporter le trop-payé de {from.contractCode} — {label}
-        </span>
-        <span className="text-sm tabular-nums text-brand-600">
-          il nous doit {fmtFcfa(credit)}
-        </span>
-      </div>
-      {targets.length === 0 ? (
-        <p className="mt-2 text-sm text-brand-600">
-          Aucun autre contrat où ce compte reste à payer.
-        </p>
-      ) : (
-        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Field label="Vers le contrat" className="col-span-2">
-            <SelectField
-              value={toContractId}
-              onChange={pickTarget}
-              options={targets.map((t) => ({
-                value: t.contractId,
-                label: t.contractCode,
-                hint: `on lui doit ${fmtFcfa(t.due)}`,
-              }))}
-              aria-label="Contrat cible"
-            />
-          </Field>
-          <Field label="Montant reporté">
-            <Input
-              inputMode="decimal"
-              value={amount}
-              onChange={(e) => setAmount(normalizeDecimal(e.target.value))}
-              className="text-right tabular-nums"
-            />
-          </Field>
-          <Field label="Date">
-            <DateField value={date} onChange={setDate} max={todayISO()} />
-          </Field>
-          <Field label="Note" className="col-span-2 sm:col-span-3">
-            <Input
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Facultatif"
-              maxLength={300}
-            />
-          </Field>
-          <div className="col-span-2 flex items-end justify-end gap-2 sm:col-span-1">
-            <Button onClick={onCancel}>Annuler</Button>
-            <Button type="submit" variant="primary" disabled={transfer.isPending}>
-              {transfer.isPending ? "Report…" : "Reporter"}
-            </Button>
-          </div>
-          {target && parseAmount(amount) > 0 && (
-            <p className="col-span-2 text-xs tabular-nums text-brand-600 sm:col-span-4">
-              Après report : {from.contractCode} nous devra{" "}
-              {fmtFcfa(Math.max(0, credit - parseAmount(amount)))}, on devra{" "}
-              {fmtFcfa(Math.max(0, Number(target.due) - parseAmount(amount)))} sur{" "}
-              {target.contractCode}.
-            </p>
-          )}
-        </div>
-      )}
-      {error && (
-        <div className="mt-2">
-          <FormError>{error}</FormError>
-        </div>
-      )}
-    </form>
-  );
-}
-
-function AccountList({
-  rows,
-  contractId,
-  canEdit,
-  onTransferred,
-}: {
-  /** Toutes les lignes : un compte se lit sur tous les contrats à la fois. */
-  rows: ExpenseRowDTO[];
-  /** Filtre de page : ne montre que les comptes où ce contrat apparaît. */
-  contractId: string;
-  canEdit: boolean;
-  onTransferred: (number: string) => void;
-}) {
-  const accounts = useMemo(
-    () =>
-      buildAccounts(rows).filter(
-        (a) => !contractId || a.rows.some((r) => r.contractId === contractId)
-      ),
-    [rows, contractId]
-  );
-  const [open, setOpen] = useState<string | null>(null);
-  // Ligne source du report en cours (rowId), une à la fois.
-  const [transferFrom, setTransferFrom] = useState<string | null>(null);
-
-  if (accounts.length === 0)
-    return (
-      <EmptyState>
-        Aucun compte : les postes de prix des contrats (SODEFOR, Ibrahim, transport…)
-        apparaissent ici dès qu'un prix est renseigné.
-      </EmptyState>
-    );
-
-  const weOwe = accounts.reduce((s, a) => s + Math.max(0, a.balance), 0);
-  const owedToUs = accounts.reduce((s, a) => s + Math.max(0, -a.balance), 0);
-  const nOwe = accounts.filter((a) => a.balance > 0).length;
-  const nOwed = accounts.filter((a) => a.balance < 0).length;
-
-  return (
-    <>
-      <KpiStrip cols={3} className="tabular-nums">
-        <Kpi
-          bare
-          label="On leur doit"
-          value={fmtFcfa(weOwe)}
-          hint={`${nOwe} compte${nOwe > 1 ? "s" : ""}`}
-          tone="accent"
-        />
-        <Kpi
-          bare
-          label="Ils nous doivent"
-          value={fmtFcfa(owedToUs)}
-          hint={`${nOwed} compte${nOwed > 1 ? "s" : ""}`}
-          tone="parc"
-        />
-        <Kpi bare label="Payé en tout" value={fmtFcfa(accounts.reduce((s, a) => s + a.paid, 0))} />
-      </KpiStrip>
-
-      <ul className="mt-4 flex flex-col gap-3">
-        {accounts.map((a) => {
-          const shown = open === a.key;
-          return (
-            <li key={a.key}>
-              <Card pad="sm">
-                <button
-                  type="button"
-                  onClick={() => setOpen(shown ? null : a.key)}
-                  aria-expanded={shown}
-                  className="flex min-h-touch w-full flex-wrap items-center gap-x-4 gap-y-2 text-left"
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-base font-semibold text-brand-900">{a.label}</span>
-                    <span className="block text-sm tabular-nums text-brand-600">
-                      Dû {fmtFcfa(a.amount)} · payé {fmtFcfa(a.paid)} · {a.rows.length} contrat
-                      {a.rows.length > 1 ? "s" : ""}
-                    </span>
-                  </span>
-                  <BalanceBadge balance={a.balance} size="md" />
-                  <IconChevronDown
-                    width={18}
-                    height={18}
-                    className={`shrink-0 text-brand-500 transition-transform duration-150${
-                      shown ? " rotate-180" : ""
-                    }`}
-                  />
-                </button>
-                {shown && (
-                  <TableWrap className="mt-2 border-t border-brand-100 pt-2">
-                    <table className="w-full min-w-[520px] text-base">
-                      <thead className="text-left text-sm text-brand-500">
-                        <tr>
-                          <Th>Contrat</Th>
-                          <Th>Quantité</Th>
-                          <Th right>Dû</Th>
-                          <Th right>Payé</Th>
-                          <Th className="pr-0 text-right">Solde</Th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {a.rows.map((r) => (
-                          <tr key={r.rowId} className="border-t border-brand-100">
-                            <Td>
-                              <Link
-                                to={`/contracts/${r.contractId}`}
-                                className="font-medium text-brand-900 underline-offset-2 hover:underline"
-                              >
-                                {r.contractCode}
-                              </Link>
-                              {r.contractStatus === "CLOSED" && <Badge className="ml-2">Clôturé</Badge>}
-                            </Td>
-                            <Td className="text-sm text-brand-500">{r.detail}</Td>
-                            <Td num>{fmtFcfa(r.amount)}</Td>
-                            <Td num>{r.paidAmount ? fmtFcfa(r.paidAmount) : "—"}</Td>
-                            <Td className="py-1.5 pr-0 text-right">
-                              <span className="inline-flex flex-wrap items-center justify-end gap-2">
-                                <BalanceBadge balance={Number(r.due)} />
-                                {canEdit && Number(r.due) < 0 && a.rows.some((t) => Number(t.due) > 0) && (
-                                  <Button
-                                    size="xs"
-                                    onClick={() =>
-                                      setTransferFrom(transferFrom === r.rowId ? null : r.rowId)
-                                    }
-                                    aria-expanded={transferFrom === r.rowId}
-                                  >
-                                    Transférer
-                                  </Button>
-                                )}
-                              </span>
-                            </Td>
-                          </tr>
-                        ))}
-                      </tbody>
-                      <tfoot>
-                        <tr className="border-t border-brand-200 font-semibold text-brand-900">
-                          <Td colSpan={2}>Total</Td>
-                          <Td num>{fmtFcfa(a.amount)}</Td>
-                          <Td num>{fmtFcfa(a.paid)}</Td>
-                          <Td className="py-1.5 pr-0 text-right">
-                            <BalanceBadge balance={a.balance} />
-                          </Td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </TableWrap>
-                )}
-                {shown &&
-                  transferFrom &&
-                  (() => {
-                    const from = a.rows.find((r) => r.rowId === transferFrom);
-                    if (!from) return null;
-                    return (
-                      <TransferForm
-                        key={from.rowId}
-                        label={a.label}
-                        from={from}
-                        targets={a.rows.filter((t) => Number(t.due) > 0)}
-                        onCancel={() => setTransferFrom(null)}
-                        onDone={(n) => {
-                          setTransferFrom(null);
-                          onTransferred(n);
-                        }}
-                      />
-                    );
-                  })()}
-              </Card>
-            </li>
-          );
-        })}
-      </ul>
-    </>
-  );
-}
-
 // ── Page ────────────────────────────────────────────────────────────────
 
 export default function DepensesPage() {
   const can = useCan();
   const canEdit = can("finances.edit");
-  const [tab, setTab] = useState<Tab>("depenses");
+  // Liens de la page Comptes : « Voir les bons », « Payer » un contrat.
+  const [params, setParams] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(params.get("vue") === "bons" ? "bons" : "depenses");
   const [filter, setFilter] = useState<Filter>("due");
   const [contractId, setContractId] = useState("");
   // null = formulaire fermé ; sinon contrat présélectionné ("" = à choisir).
-  const [formFor, setFormFor] = useState<string | null>(null);
+  const [formFor, setFormFor] = useState<string | null>(() =>
+    canEdit ? params.get("payer") : null
+  );
   const [saved, setSaved] = useState<string | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
+
+  // Paramètres lus une fois : un rechargement ne rouvre pas le formulaire.
+  useEffect(() => {
+    if (params.has("vue") || params.has("payer")) setParams({}, { replace: true });
+  }, [params, setParams]);
 
   const q = useQuery({ queryKey: ["expenses", "all"], queryFn: expensesApi.all });
   const rows = q.data ?? [];
@@ -863,7 +506,7 @@ export default function DepensesPage() {
   );
 
   // Chiffres-clés sur le contrat filtré, tous statuts confondus.
-  // Un trop-payé (Ibrahim) ne vient pas réduire ce qui reste dû ailleurs.
+  // Une avance (payé au-delà du dû) ne vient pas réduire ce qui reste dû ailleurs.
   const totalDue = inContract.reduce((s, r) => s + Math.max(0, Number(r.due)), 0);
   const totalPaid = inContract.reduce((s, r) => s + Number(r.paidAmount ?? 0), 0);
   const totalAmount = inContract.reduce((s, r) => s + Number(r.amount), 0);
@@ -944,7 +587,7 @@ export default function DepensesPage() {
                 bare
                 label="Payé"
                 value={fmtFcfa(totalPaid)}
-                hint={overpaid > 0 ? `dont ${fmtFcfa(overpaid)} au-delà du dû` : undefined}
+                hint={overpaid > 0 ? `dont ${fmtFcfa(overpaid)} d'avance` : undefined}
               />
               <Kpi bare label="Total des dépenses" value={fmtFcfa(totalAmount)} />
             </KpiStrip>
@@ -968,15 +611,6 @@ export default function DepensesPage() {
             {tab === "bons" ? (
               <div className="mt-4">
                 <VoucherList contractId={contractId} canEdit={canEdit} />
-              </div>
-            ) : tab === "comptes" ? (
-              <div className="mt-4">
-                <AccountList
-                  rows={rows}
-                  contractId={contractId}
-                  canEdit={canEdit}
-                  onTransferred={setSaved}
-                />
               </div>
             ) : (
               <>
