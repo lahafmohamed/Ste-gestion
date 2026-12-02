@@ -4,13 +4,15 @@ import { Link } from "react-router-dom";
 import {
   suiviColumnIndex,
   suiviColumnLabel,
+  type ContainerDTO,
   type ContractDTO,
   type ContractOverviewDTO,
   type ParcOverviewDTO,
   type ParcQueueTruckDTO,
+  type ParcTruckDTO,
   type SizeGroup,
 } from "@ste/shared";
-import { contractsApi, dashboardApi, expensesApi, stockApi } from "../lib/api";
+import { containersApi, contractsApi, dashboardApi, expensesApi, stockApi } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { fmtDec3, fmtFcfa, fmtInt, fmtM3, fmtPct } from "../lib/format";
 import { truckLabel } from "../lib/trucks";
@@ -268,34 +270,6 @@ function FootItem({ label, value, hint }: { label: string; value: ReactNode; hin
   );
 }
 
-/** Répartition par ancienneté (jours calendaires) : ce qui traîne d'abord. */
-function ageBuckets(dates: (string | null)[]) {
-  const b = { old: 0, mid: 0, recent: 0 };
-  for (const d of dates) {
-    if (!d) continue;
-    const n = daysSince(d);
-    if (n > 7) b.old += 1;
-    else if (n >= 3) b.mid += 1;
-    else b.recent += 1;
-  }
-  return b;
-}
-
-function AgeRows({ verb, dates }: { verb: string; dates: (string | null)[] }) {
-  const b = ageBuckets(dates);
-  return (
-    <DetailRows>
-      <DetailRow
-        label={`${verb} il y a plus de 7 j`}
-        value={b.old}
-        tone={b.old > 0 ? "text-amber-700" : undefined}
-      />
-      <DetailRow label={`${verb} il y a 3 à 7 j`} value={b.mid} />
-      <DetailRow label={`${verb} il y a moins de 3 j`} value={b.recent} />
-    </DetailRows>
-  );
-}
-
 const nfWeek = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
 
 /** Camions reçus par semaine, au rythme des 30 derniers jours. */
@@ -519,6 +493,29 @@ function SpreadCard({ parc, className }: { parc: ParcOverviewDTO; className?: st
   const declared = waiting.filter((t) => t.declaredLogCount != null);
   const billes = declared.reduce((s, t) => s + (t.declaredLogCount ?? 0), 0);
 
+  // Un contrat par ligne, le plus chargé d'abord (à égalité, l'ordre de la
+  // file : le plus ancien camion passe devant). Code seul : la forêt ne tient
+  // pas à côté de « 5 camions · 317 billes ».
+  const byContract = new Map<
+    string,
+    { id: string; code: string; trucks: number; billes: number; declared: number }
+  >();
+  for (const t of waiting) {
+    let g = byContract.get(t.contractId);
+    if (!g) {
+      g = { id: t.contractId, code: t.contractCode, trucks: 0, billes: 0, declared: 0 };
+      byContract.set(t.contractId, g);
+    }
+    g.trucks += 1;
+    if (t.declaredLogCount != null) {
+      g.billes += t.declaredLogCount;
+      g.declared += 1;
+    }
+  }
+  const groups = [...byContract.values()].sort((a, b) => b.trucks - a.trucks);
+  const shown = groups.slice(0, 3);
+  const rest = groups.length - shown.length;
+
   return (
     <ParcCard
       to={can("etalage.view") ? "/etalage" : undefined}
@@ -540,7 +537,21 @@ function SpreadCard({ parc, className }: { parc: ParcOverviewDTO; className?: st
       {waiting.length === 0 ? (
         <DetailNote>Tout ce qui est reçu est cubé.</DetailNote>
       ) : (
-        <AgeRows verb="Arrivés" dates={waiting.map((t) => t.arrivedAt)} />
+        <DetailRows>
+          {shown.map((g) => (
+            <DetailRow
+              key={g.id}
+              label={<span className="font-medium text-brand-900">{g.code}</span>}
+              value={plural(g.trucks, "camion")}
+              sub={g.declared > 0 ? plural(g.billes, "bille") : undefined}
+            />
+          ))}
+          {rest > 0 && (
+            <li className="text-brand-500">
+              et {rest > 1 ? `${fmtInt(rest)} autres contrats` : "1 autre contrat"}
+            </li>
+          )}
+        </DetailRows>
       )}
       <CardFoot>
         <FootItem
@@ -617,6 +628,39 @@ const STOCK_FAMILIES = [
   { group: "ONE_INCH", label: "1 inch" },
 ] as const;
 
+/** Volume d'un conteneur type quand aucun n'a encore été empoté (moyenne observée, déc. 2026). */
+const CONTAINER_M3_FALLBACK = 24;
+
+/**
+ * Volume moyen des conteneurs déjà empotés (chargés ou partis) : le stock se
+ * lit en « combien de conteneurs ». Un conteneur prévu, encore incomplet,
+ * fausserait la moyenne.
+ */
+function avgContainerM3(list: ContainerDTO[] | undefined): number {
+  let sum = 0;
+  let n = 0;
+  for (const c of list ?? []) {
+    if (c.status !== "LOADED" && c.status !== "SHIPPED") continue;
+    const v = c.items.reduce((s, i) => s + Number(i.volumeM3), 0);
+    if (v <= 0) continue;
+    sum += v;
+    n += 1;
+  }
+  return n > 0 ? sum / n : CONTAINER_M3_FALLBACK;
+}
+
+/** m³ d'un conteneur type ; même clé que la page Conteneurs : le cache est partagé. */
+function useContainerM3(): number {
+  const containers = useQuery({
+    queryKey: ["containers", "all"],
+    queryFn: () => containersApi.list(),
+  });
+  return useMemo(() => avgContainerM3(containers.data), [containers.data]);
+}
+
+/** Conteneurs (TC) à une décimale : la plupart des tailles tiennent sous un conteneur. */
+const nfTc = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
 function StockCard({ className }: { className?: string }) {
   // Même requête (même clé) que la section détaillée plus bas.
   const inventory = useQuery({
@@ -637,12 +681,15 @@ function StockCard({ className }: { className?: string }) {
     return { m3, total, pieces, reservedM3 };
   }, [inventory.data]);
 
+  const perContainer = useContainerM3();
+  const nContainers = t.total / perContainer;
+
   return (
     <ParcCard
       to="/stock"
       icon={<IconBox {...ICON} />}
-      title="Stock d'avivés"
-      subtitle="Avivés · par famille de tailles"
+      title="Stock"
+      subtitle="Par famille de tailles"
       className={className}
     >
       {inventory.isError ? (
@@ -656,8 +703,23 @@ function StockCard({ className }: { className?: string }) {
       ) : (
         <>
           <Figures>
-            <Figure value={fmtDec3(t.total)} unit="m³" label="en stock" />
-            <Figure value={t.pieces} label="pièces" divided />
+            <Figure value={fmtDec3(t.total)} unit="m³" label={plural(t.pieces, "pièce")} />
+            <Figure
+              value={
+                nContainers <= 0 ? (
+                  0
+                ) : nContainers < 1 ? (
+                  "< 1"
+                ) : (
+                  <>
+                    <span className="font-normal text-brand-500">≈ </span>
+                    {fmtInt(Math.round(nContainers))}
+                  </>
+                )
+              }
+              label="conteneurs"
+              divided
+            />
           </Figures>
           <DetailRows>
             {STOCK_FAMILIES.map((f) => (
@@ -677,7 +739,11 @@ function StockCard({ className }: { className?: string }) {
               label="Réservé (conteneurs)"
               value={t.reservedM3 > 0 ? fmtM3(t.reservedM3) : "—"}
             />
-            <FootItem label="Libre à empoter" value={fmtM3(t.total - t.reservedM3)} />
+            <FootItem
+              label="Libre à empoter"
+              value={fmtM3(t.total - t.reservedM3)}
+              hint={`${nfTc.format(perContainer)} m³ par conteneur`}
+            />
           </CardFoot>
         </>
       )}
@@ -932,7 +998,7 @@ function DoneContractsCard({ quota }: { quota: QuotaState }) {
               <span className="min-w-0 truncate font-medium text-brand-900">{l.c.code}</span>
               <span className="flex shrink-0 items-center gap-2">
                 <span
-                  className={`tabular-nums ${l.pct >= 100 ? "text-red-700" : "text-brand-600"}`}
+                  className={`tabular-nums ${Math.round(l.pct) > 100 ? "text-red-700" : "text-brand-600"}`}
                 >
                   {fmtPct(l.pct, 0)}
                 </span>
@@ -957,6 +1023,265 @@ function DoneContractsCard({ quota }: { quota: QuotaState }) {
         />
       </CardFoot>
     </>
+  );
+}
+
+// ── Contrats : où en est chacun ────────────────────────────────────────
+// Tous les contrats, clôturés compris, en lignes groupées par état. La teinte
+// de l'état ne vit que dans la pastille du groupe, les lignes restent neutres :
+//  - vert  : reçoit encore du bois (ouvert, quota pas atteint) ;
+//  - ambre : plus rien à recevoir, mais du bois du contrat attend au parc
+//            (à cuber, à billonner ou billons à scier) ;
+//  - rouge : fini, plus rien à recevoir ni à débiter.
+
+type ContractState = "running" | "sawing" | "done";
+
+const CONTRACT_STATE: Record<ContractState, { label: (n: number) => string; dot: string }> = {
+  running: { label: () => "En cours", dot: "bg-parc-500" },
+  sawing: { label: () => "Débitage restant", dot: "bg-amber-500" },
+  done: { label: (n) => (n > 1 ? "Finis" : "Fini"), dot: "bg-red-600" },
+};
+
+const STATE_ORDER: Record<ContractState, number> = { running: 0, sawing: 1, done: 2 };
+
+type ContractTile = {
+  line: QuotaLine;
+  state: ContractState;
+  /** Camions du contrat qui ont encore une étape au parc. */
+  parcTrucks: number;
+  /** Billons non sciés (girth). */
+  parcM3: number;
+  debited: number;
+};
+
+function contractTiles(
+  contracts: ContractDTO[],
+  overview: ContractOverviewDTO[],
+  queue: ParcQueueTruckDTO[],
+  parcStock: ParcTruckDTO[]
+): ContractTile[] {
+  const ovById = new Map(overview.map((o) => [o.contractId, o]));
+  // Un camion compte une fois, qu'il attende le cubage, le billonnage ou la scie.
+  const trucksOnParc = new Map<string, Set<string>>();
+  const m3OnParc = new Map<string, number>();
+  const addTruck = (cid: string, tid: string) => {
+    let s = trucksOnParc.get(cid);
+    if (!s) trucksOnParc.set(cid, (s = new Set()));
+    s.add(tid);
+  };
+  for (const t of queue) addTruck(t.contractId, t.truckId);
+  for (const t of parcStock) {
+    addTruck(t.contractId, t.truckId);
+    m3OnParc.set(t.contractId, (m3OnParc.get(t.contractId) ?? 0) + Number(t.girthM3));
+  }
+
+  const tiles: ContractTile[] = [];
+  for (const c of contracts) {
+    const o = ovById.get(c.id);
+    if (!o) continue;
+    const line = quotaLine(c, o);
+    const parcTrucks = trucksOnParc.get(c.id)?.size ?? 0;
+    const receiving = c.status === "OPEN" && !isDone(line);
+    tiles.push({
+      line,
+      state: receiving ? "running" : parcTrucks > 0 ? "sawing" : "done",
+      parcTrucks,
+      parcM3: m3OnParc.get(c.id) ?? 0,
+      debited: Number(o.debitedM3),
+    });
+  }
+  // En cours (le plus avancé d'abord), puis ce qui reste à débiter (le plus
+  // chargé d'abord), puis les finis : à clôturer avant les clôturés.
+  return tiles.sort((a, b) => {
+    if (a.state !== b.state) return STATE_ORDER[a.state] - STATE_ORDER[b.state];
+    if (a.state === "running") return b.line.pct - a.line.pct;
+    if (a.state === "sawing") return b.parcTrucks - a.parcTrucks || b.parcM3 - a.parcM3;
+    const closed = (t: ContractTile) => (t.line.c.status === "OPEN" ? 0 : 1);
+    return closed(a) - closed(b) || b.line.c.code.localeCompare(a.line.c.code);
+  });
+}
+
+/**
+ * Colonnes partagées par l'en-tête et les lignes. Téléphone : le contrat et la
+ * jauge sur toute la largeur, « au parc » et « débité » côte à côte dessous.
+ */
+const BOARD_COLS =
+  "grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)_minmax(0,4fr)_minmax(0,4fr)] md:items-center md:gap-x-6";
+
+const NONE = <span className="font-normal text-brand-500">—</span>;
+
+/** Cellule chiffrée : libellé visible sur téléphone, lu seul dès md (l'en-tête le montre). */
+function BoardCell({ label, value, hint }: { label: string; value: ReactNode; hint?: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <div className="text-xs text-brand-500 md:sr-only">{label}</div>
+      <div className="mt-0.5 truncate text-sm font-medium tabular-nums text-brand-900 md:mt-0">
+        {value}
+      </div>
+      {hint && <div className="truncate text-xs tabular-nums text-brand-500">{hint}</div>}
+    </div>
+  );
+}
+
+function ContractRow({ t }: { t: ContractTile }) {
+  const can = useCan();
+  const { c, o, quota, pct, estRemaining } = t.line;
+  // Rouge quand le chiffre affiché dépasse 100 : un « 100 % » rouge ne se lit pas.
+  const overShown = Math.round(pct) > 100;
+  const toClose = t.state === "done" && c.status === "OPEN";
+  const closed = c.status !== "OPEN";
+  const sub = [c.forest, closed ? "clôturé" : null].filter(Boolean).join(" · ");
+  const received =
+    t.state === "running" && estRemaining
+      ? `${plural(o.trucksEntered, "camion")} · ≈ ${fmtInt(estRemaining)} à venir`
+      : plural(o.trucksEntered, "camion");
+
+  const cells = (
+    <div className={`min-w-0 flex-1 ${BOARD_COLS}`}>
+      <div className="col-span-2 min-w-0 md:col-span-1">
+        <div className="truncate font-medium text-brand-900">{c.code}</div>
+        {/* Le badge suit la forêt : à côté du code, il le coupait dès 820 px. */}
+        {(sub || toClose) && (
+          <div className="flex min-w-0 items-center gap-2 text-sm text-brand-500">
+            {sub && <span className="truncate">{sub}</span>}
+            {toClose && (
+              <Badge tone="accent" className="shrink-0">
+                À clôturer
+              </Badge>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="col-span-2 min-w-0 md:col-span-1">
+        <div className="text-xs text-brand-500 md:sr-only">Quota brousse reçu</div>
+        {quota > 0 ? (
+          <div className="mt-1 flex items-center gap-3 md:mt-0">
+            <div className="min-w-0 flex-1">
+              {/* Vert tant que le contrat reçoit ; la réception close, la jauge
+                  s'efface. Le dépassement se lit au pourcentage, en rouge. */}
+              <QuotaTrack
+                pct={pct}
+                label={`Quota brousse ${c.code}`}
+                fill={t.state === "running" ? "bg-parc-500" : "bg-brand-300"}
+              />
+            </div>
+            <span
+              className={`w-12 shrink-0 text-right text-sm font-medium tabular-nums ${
+                overShown ? "text-red-700" : "text-brand-900"
+              }`}
+            >
+              {fmtPct(pct, 0)}
+            </span>
+          </div>
+        ) : (
+          <div className="mt-0.5 text-sm text-brand-500 md:mt-0">Sans quota</div>
+        )}
+        <div className="mt-1 truncate text-xs tabular-nums text-brand-500">{received}</div>
+      </div>
+
+      <BoardCell
+        label="Au parc"
+        value={t.parcTrucks > 0 ? plural(t.parcTrucks, "camion") : NONE}
+        // Billons pas encore sciés (girth) ; un camion à cuber n'en a pas encore.
+        hint={t.parcM3 > 0 ? `${fmtM3(t.parcM3)} en billons` : undefined}
+      />
+      <BoardCell
+        label="Débité"
+        value={t.debited > 0 ? fmtM3(t.debited) : NONE}
+        hint={
+          o.trucksEntered > 0
+            ? `${fmtInt(o.trucksSawn)} sur ${fmtInt(o.trucksEntered)} scié${o.trucksEntered > 1 ? "s" : ""}`
+            : undefined
+        }
+      />
+    </div>
+  );
+
+  const cls = "flex items-center gap-4 px-5 py-3.5";
+  if (!can("contracts.view")) {
+    return (
+      <li className={cls}>
+        {cells}
+        <span aria-hidden className="w-4 shrink-0" />
+      </li>
+    );
+  }
+  return (
+    <li>
+      <Link
+        to={`/contracts/${c.id}`}
+        className={`group ${cls} transition-colors duration-150 hover:bg-brand-50 active:bg-brand-100 ${FOCUS} focus-visible:-outline-offset-2`}
+      >
+        {cells}
+        <IconChevronRight
+          width={16}
+          height={16}
+          strokeWidth={2}
+          className="shrink-0 text-brand-500 transition-transform duration-150 ease-out group-hover:translate-x-0.5 motion-reduce:transition-none"
+        />
+      </Link>
+    </li>
+  );
+}
+
+function ContractsBoard({
+  contracts,
+  overview,
+  queue,
+  parcStock,
+}: {
+  contracts: ContractDTO[];
+  overview: ContractOverviewDTO[];
+  queue: ParcQueueTruckDTO[];
+  parcStock: ParcTruckDTO[];
+}) {
+  const tiles = useMemo(
+    () => contractTiles(contracts, overview, queue, parcStock),
+    [contracts, overview, queue, parcStock]
+  );
+  if (tiles.length === 0) return <EmptyState>Aucun contrat pour l'instant.</EmptyState>;
+  const groups = (Object.keys(CONTRACT_STATE) as ContractState[])
+    .map((s) => ({ s, rows: tiles.filter((t) => t.state === s) }))
+    .filter((g) => g.rows.length > 0);
+
+  return (
+    <div className={`${cardCls} overflow-hidden`}>
+      {/* En-tête de colonnes, une fois ; chaque cellule porte aussi son libellé. */}
+      <div
+        aria-hidden
+        className="hidden items-center gap-4 border-b border-brand-100 px-5 py-2.5 text-xs text-brand-500 md:flex"
+      >
+        <div className={`min-w-0 flex-1 ${BOARD_COLS}`}>
+          <span>Contrat</span>
+          <span>Quota brousse reçu</span>
+          <span>Au parc</span>
+          <span>Débité</span>
+        </div>
+        <span className="w-4 shrink-0" />
+      </div>
+      {groups.map(({ s, rows }) => (
+        <section
+          key={s}
+          aria-labelledby={`contrats-${s}`}
+          className="border-t border-brand-100 first-of-type:border-t-0"
+        >
+          <h3
+            id={`contrats-${s}`}
+            className="flex items-center gap-2 border-b border-brand-100 bg-brand-50 px-5 py-2 text-sm font-medium text-brand-900"
+          >
+            <span aria-hidden className={`size-2 shrink-0 rounded-full ${CONTRACT_STATE[s].dot}`} />
+            {CONTRACT_STATE[s].label(rows.length)}
+            <span className="font-normal tabular-nums text-brand-500">{fmtInt(rows.length)}</span>
+          </h3>
+          <ul className="divide-y divide-brand-100">
+            {rows.map((t) => (
+              <ContractRow key={t.line.c.id} t={t} />
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
   );
 }
 
@@ -1121,7 +1446,7 @@ function StockSection() {
 
   // Une ligne par produit du classeur SUIVI (8" +, 6X3 B, 1 inch…), dans son
   // ordre — la même lecture que l'onglet Stock. Le total, le réservé et le
-  // libre sont dans la carte « Stock d'avivés » au-dessus.
+  // libre sont dans la carte « Stock » au-dessus.
   const { sizes, negatives } = useMemo(() => {
     const m = new Map<string, SizeRow>();
     let negatives = 0;
@@ -1141,6 +1466,7 @@ function StockSection() {
     return { sizes, negatives };
   }, [inventory.data]);
 
+  const perContainer = useContainerM3();
   const max = Math.max(...sizes.map((s) => s.m3), 0);
   // Part de chaque taille dans le bois réellement en stock : une taille en
   // négatif ne doit pas gonfler la part des autres.
@@ -1180,6 +1506,9 @@ function StockSection() {
                   <th className="pb-2 pl-3 text-right font-normal">m³</th>
                   <th className="hidden pb-2 pl-4 text-right font-normal sm:table-cell">Pièces</th>
                   <th className="hidden pb-2 pl-4 text-right font-normal sm:table-cell">Part</th>
+                  <th className="whitespace-nowrap pb-2 pl-4 text-right font-normal">
+                    <span aria-hidden>≈ </span>TC
+                  </th>
                 </tr>
               </thead>
               <tbody className="tabular-nums">
@@ -1213,10 +1542,22 @@ function StockSection() {
                     <td className="hidden whitespace-nowrap py-1.5 pl-4 text-right text-brand-600 sm:table-cell">
                       {s.m3 > 0.0005 ? fmtPct((s.m3 / positiveM3) * 100, 0) : "—"}
                     </td>
+                    {/* Combien de conteneurs remplirait la taille seule, au volume moyen. */}
+                    <td className="whitespace-nowrap py-1.5 pl-4 text-right font-medium text-brand-900">
+                      {s.m3 > 0.0005 ? (
+                        nfTc.format(s.m3 / perContainer)
+                      ) : (
+                        <span className="font-normal text-brand-500">—</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            <p className="mt-3 border-t border-brand-100 pt-3 text-xs text-brand-500">
+              TC : conteneur de {nfTc.format(perContainer)} m³, moyenne des conteneurs déjà
+              empotés.
+            </p>
           </div>
         </>
       )}
@@ -1245,6 +1586,8 @@ export default function DashboardPage() {
   // Clé sous « trucks » : un camion reçu ou un relevé enregistré la rafraîchit
   // (invalidateTrucks).
   const parc = useQuery({ queryKey: ["trucks", "parc-overview"], queryFn: dashboardApi.parc });
+  // Billons restants par camion — même clé que la page Stock.
+  const parcStock = useQuery({ queryKey: ["stock", "parc"], queryFn: () => stockApi.parc() });
 
   const { lines, closedCount } = useMemo(() => {
     const ovById = new Map((overview.data ?? []).map((o) => [o.contractId, o]));
@@ -1322,6 +1665,41 @@ export default function DashboardPage() {
             )}
           </section>
         </div>
+
+        {/* En bas : chaque contrat, d'une teinte par état. */}
+        <section className="mt-10 min-w-0">
+          <SectionHeading
+            right={can("contracts.view") && <MoreLink to="/contracts">Contrats</MoreLink>}
+          >
+            Contrats{contracts.data ? ` · ${contracts.data.length}` : ""}
+          </SectionHeading>
+          {quotaError || parc.isError || parcStock.isError ? (
+            <QueryError
+              error={contracts.error ?? overview.error ?? parc.error ?? parcStock.error}
+              onRetry={() => {
+                if (contracts.isError) contracts.refetch();
+                if (overview.isError) overview.refetch();
+                if (parc.isError) parc.refetch();
+                if (parcStock.isError) parcStock.refetch();
+              }}
+            >
+              Impossible de charger l'état des contrats
+            </QueryError>
+          ) : contracts.data && overview.data && parc.data && parcStock.data ? (
+            <ContractsBoard
+              contracts={contracts.data}
+              overview={overview.data}
+              queue={parc.data.queue}
+              parcStock={parcStock.data}
+            />
+          ) : (
+            <div className={`${cardCls} p-5`} aria-hidden>
+              <SkeletonLine className="w-1/2" />
+              <SkeletonLine className="mt-4 w-full" />
+              <SkeletonLine className="mt-2 w-2/3" />
+            </div>
+          )}
+        </section>
       </div>
     </>
   );

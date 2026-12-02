@@ -18,7 +18,18 @@ function pctText(pct: number): string {
 }
 
 /** Piste de la jauge — rôle progressbar : la valeur se lit aussi au lecteur d'écran. */
-export function QuotaTrack({ pct, label, thick = false }: { pct: number; label: string; thick?: boolean }) {
+export function QuotaTrack({
+  pct,
+  label,
+  thick = false,
+  fill,
+}: {
+  pct: number;
+  label: string;
+  thick?: boolean;
+  /** Teinte imposée du remplissage, à la place de l'échelle sève / ambre / rouge. */
+  fill?: string;
+}) {
   return (
     <div
       role="progressbar"
@@ -30,7 +41,7 @@ export function QuotaTrack({ pct, label, thick = false }: { pct: number; label: 
       className={`${thick ? "h-3" : "h-2"} w-full overflow-hidden rounded-full bg-brand-100`}
     >
       <div
-        className={`h-full rounded-full ${pctColor(pct)}`}
+        className={`h-full rounded-full ${fill ?? pctColor(pct)}`}
         style={{ width: `${Math.min(Math.max(pct, 0), 100)}%` }}
       />
     </div>
