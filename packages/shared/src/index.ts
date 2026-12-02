@@ -22,12 +22,13 @@ export type ContractStatus = z.infer<typeof ContractStatus>;
 
 // ── Auth / utilisateurs ────────────────────────────────────────────────
 
-export const UserRole = z.enum(["ADMIN", "BUREAU", "PARC", "SCIERIE", "EXPORT"]);
+export const UserRole = z.enum(["ADMIN", "BUREAU", "SAISIE", "PARC", "SCIERIE", "EXPORT"]);
 export type UserRole = z.infer<typeof UserRole>;
 
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
   ADMIN: "Admin",
   BUREAU: "Bureau",
+  SAISIE: "Saisie",
   PARC: "Parc",
   SCIERIE: "Scierie",
   EXPORT: "Export",

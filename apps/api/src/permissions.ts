@@ -173,7 +173,7 @@ let roleMatrix: RolePermissionsDTO | null = null;
 export async function getRoleMatrix(): Promise<RolePermissionsDTO> {
   if (roleMatrix) return roleMatrix;
   const rows = await prisma.rolePermission.findMany();
-  const m: RolePermissionsDTO = { BUREAU: [], PARC: [], SCIERIE: [], EXPORT: [] };
+  const m: RolePermissionsDTO = { BUREAU: [], SAISIE: [], PARC: [], SCIERIE: [], EXPORT: [] };
   for (const r of rows) {
     if (r.role === "ADMIN") continue;
     m[r.role].push(r.permission as Permission);

@@ -23,7 +23,7 @@ export default function UsersSection() {
   const qc = useQueryClient();
   const me = useUser();
   const [showForm, setShowForm] = useState(false);
-  const [v, setV] = useState({ name: "", email: "", password: "", role: "PARC" });
+  const [v, setV] = useState({ name: "", email: "", password: "", role: "SAISIE" });
   const [error, setError] = useState<string | null>(null);
   // Confirmation transitoire (« Compte créé », « Mot de passe changé ») : sans
   // elle, le formulaire se referme et rien ne dit que l'envoi a réussi.
@@ -43,7 +43,7 @@ export default function UsersSection() {
   const create = useMutation({
     mutationFn: (data: UserCreateInput) => usersApi.create(data),
     onSuccess: (u) => {
-      setV({ name: "", email: "", password: "", role: "PARC" });
+      setV({ name: "", email: "", password: "", role: "SAISIE" });
       setShowForm(false);
       setError(null);
       setDone(`Compte de ${u.name} créé. Transmettez-lui son email et son mot de passe.`);

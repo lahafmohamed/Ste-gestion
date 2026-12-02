@@ -39,7 +39,7 @@ export async function contractRoutes(app: FastifyInstance) {
     }
     try {
       const c = await prisma.contract.create({ data: parsed.data });
-      return reply.code(201).send(c);
+      return reply.code(201).send((await canSeeFinance(req)) ? c : redactContract(c));
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError) {
         if (e.code === "P2002") return reply.code(409).send({ error: "Code de contrat déjà utilisé" });

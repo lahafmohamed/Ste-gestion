@@ -18,10 +18,10 @@ import { TableWrap } from "../ui/Table";
 import { IconCheck } from "../icons";
 
 type EditableRole = Exclude<UserRole, "ADMIN">;
-const ROLES: EditableRole[] = ["BUREAU", "PARC", "SCIERIE", "EXPORT"];
+const ROLES: EditableRole[] = ["BUREAU", "SAISIE", "PARC", "SCIERIE", "EXPORT"];
 
 // Petites commandes de colonne (Tout / Rien / Défaut) : trois par rôle dans
-// l'en-tête, un Button xs les rendrait trop larges pour quatre colonnes.
+// l'en-tête, un Button xs les rendrait trop larges pour cinq colonnes.
 // Cible 44px quand même, focus visible comme partout.
 const miniBtnCls =
   "min-h-touch rounded-lg px-2 text-sm font-medium transition-colors duration-150 " +

@@ -21,6 +21,9 @@ enum UserRole {
   PARC
   SCIERIE
   EXPORT
+  // Saisie générale (tous les postes, jamais l'argent) — ajouté en fin
+  // d'enum : ALTER TYPE … ADD VALUE n'insère pas au milieu sans AFTER.
+  SAISIE
 }
 
 model User {

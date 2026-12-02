@@ -160,7 +160,7 @@ function full(key: string): Permission[] {
  * depuis l'écran d'administration. ADMIN n'y figure pas : il a tout.
  */
 export const DEFAULT_ROLE_PERMISSIONS: Record<
-  Exclude<"ADMIN" | "BUREAU" | "PARC" | "SCIERIE" | "EXPORT", "ADMIN">,
+  Exclude<"ADMIN" | "BUREAU" | "SAISIE" | "PARC" | "SCIERIE" | "EXPORT", "ADMIN">,
   readonly Permission[]
 > = {
   BUREAU: [
@@ -175,6 +175,20 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<
     ...full("finances"),
     ...full("camions"),
     ...full("rapport"),
+  ],
+  // Saisie générale : une personne tient tous les postes (contrat, réception,
+  // étalage, débitage, stock, empotage). Crée et modifie le contrat (n°, quota,
+  // administratif), jamais les prix ni ce que le contrat coûte ou rapporte :
+  // ni Finances, ni Comptabilité, ni Ventes, ni Rapport. Ne supprime pas un
+  // contrat (cascade sur tout le travail du parc).
+  SAISIE: [
+    ...mod("contracts", "view", "create", "edit", "export"),
+    ...full("reception"),
+    ...full("etalage"),
+    ...full("debitage"),
+    ...full("stock"),
+    ...full("empotage"),
+    ...full("camions"),
   ],
   PARC: [
     ...mod("contracts", "view"),
