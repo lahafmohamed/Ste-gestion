@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import type { ContractDTO } from "@ste/shared";
 import { useSelectedContract } from "../hooks/useSelectedContract";
 import { useCan } from "../lib/auth";
-import ContractPicker from "./ContractPicker";
+import ContractPicker, { byCodeDesc } from "./ContractPicker";
 import { IconContract, IconLock, IconPlus } from "./icons";
 import { PageHeader } from "./Layout";
 import Button, { buttonCls } from "./ui/Button";
@@ -38,7 +38,8 @@ export default function StepLayout({
 }: Props) {
   const { contracts, selectedId, setSelectedId, selected, isLoading } = useSelectedContract();
   const can = useCan();
-  const open = contracts.filter((c) => c.status === "OPEN");
+  // Même ordre que la liste d'en-tête : les raccourcis en sont les premiers.
+  const open = contracts.filter((c) => c.status === "OPEN").sort(byCodeDesc);
 
   return (
     <>
@@ -101,10 +102,17 @@ export default function StepLayout({
                 </div>
               </>
             ) : (
-              // Tous clôturés : pas de raccourci vide, on dit où regarder.
+              // Tous clôturés : pas de raccourci vide, on dit où regarder. La liste
+              // d'en-tête ne montre plus les clôturés : la page Contrats, si.
               <p className="mt-1 text-sm text-brand-600">
-                Aucun contrat ouvert. Les contrats clôturés restent consultables depuis la liste en
-                haut de page.
+                Aucun contrat ouvert. Les contrats clôturés se consultent depuis la page{" "}
+                <Link
+                  to="/contracts"
+                  className="font-medium text-brand-900 underline underline-offset-2"
+                >
+                  Contrats
+                </Link>
+                .
               </p>
             )}
           </div>

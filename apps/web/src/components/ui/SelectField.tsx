@@ -8,6 +8,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 // La valeur reste une chaîne, comme sur un <select> : `onChange` rend la
 // valeur brute, pas un événement.
 
+/** Marge minimale entre la liste et les bords de l'écran (= gouttière px-4). */
+const GUTTER = 16;
+
 export type SelectOption = {
   value: string;
   label: string;
@@ -46,7 +49,10 @@ export default function SelectField({
   // une transition (interruptible) au lieu d'une apparition sèche.
   const [shown, setShown] = useState(false);
   const [above, setAbove] = useState(false);
-  const [alignRight, setAlignRight] = useState(false);
+  // Décalage horizontal de la liste par rapport au déclencheur (px) ; négatif =
+  // tirée vers la gauche, l'échelle d'ouverture part alors du coin droit.
+  const [offsetX, setOffsetX] = useState(0);
+  const alignRight = offsetX < 0;
   const [active, setActive] = useState(0);
 
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -87,7 +93,15 @@ export default function SelectField({
     setAbove(noRoomBelow && anchor.top - 8 - pop.offsetHeight > 0);
     // Un déclencheur étroit collé au bord droit (rôle d'un utilisateur, en-tête)
     // laisse déborder une liste plus large que lui : on l'aligne à droite.
-    setAlignRight(anchor.left + pop.offsetWidth > window.innerWidth - 8);
+    // Sur téléphone, une liste plus large que son champ (montants en précision)
+    // déborderait alors à gauche : on la ramène dans la gouttière de page.
+    const w = pop.offsetWidth;
+    let x = 0;
+    if (anchor.left + w > window.innerWidth - GUTTER) {
+      x = anchor.width - w;
+      if (anchor.left + x < GUTTER) x = GUTTER - anchor.left;
+    }
+    setOffsetX(x);
   }, [open]);
 
   useEffect(() => {
@@ -215,11 +229,23 @@ export default function SelectField({
       {open && (
         <div
           ref={popRef}
-          className={`absolute z-overlay w-full min-w-[12rem] max-w-[calc(100vw-2rem)] rounded-2xl bg-white p-2 shadow-popover motion-safe:transition-[opacity,transform] motion-safe:duration-150 motion-safe:ease-[cubic-bezier(0.2,0,0,1)] ${
-            above ? "bottom-full mb-2 origin-bottom" : "top-full mt-2 origin-top"
-          } ${alignRight ? "right-0" : "left-0"} ${
+          // Largeur au contenu, jamais sous celle du déclencheur : un déclencheur
+          // étroit (contrat d'en-tête) tronquait « Tous les contr… » et les codes.
+          className={`absolute z-overlay w-max min-w-[max(100%,12rem)] max-w-[min(26rem,calc(100vw-2rem))] rounded-2xl bg-white p-2 shadow-popover motion-safe:transition-[opacity,transform] motion-safe:duration-150 motion-safe:ease-[cubic-bezier(0.2,0,0,1)] ${
+            above ? "bottom-full mb-2" : "top-full mt-2"
+          } ${
+            // L'échelle part du coin accroché au déclencheur.
+            above
+              ? alignRight
+                ? "origin-bottom-right"
+                : "origin-bottom-left"
+              : alignRight
+                ? "origin-top-right"
+                : "origin-top-left"
+          } ${
             shown ? "scale-100 opacity-100" : "scale-[0.98] opacity-0"
           }`}
+          style={{ left: offsetX }}
         >
           {/* Un seul arrêt de tabulation : la liste se parcourt aux flèches,
               comme un <select> natif. */}
@@ -230,7 +256,10 @@ export default function SelectField({
             tabIndex={-1}
             aria-activedescendant={`${listId}-${active}`}
             onKeyDown={onListKeyDown}
-            className="max-h-72 overflow-y-auto outline-none"
+            // Barre fine et chaude : la barre Windows (flèches, gris froid)
+            // coupait la carte arrondie. `overscroll-contain` : arrivée en bout
+            // de liste, la molette ne fait pas défiler la page dessous.
+            className="scrollbar-thin flex max-h-72 flex-col gap-0.5 overflow-y-auto overscroll-contain outline-none"
           >
             {/* Liste encore vide (tiers en cours de chargement) : le dire, plutôt
                 qu'ouvrir une boîte vide sans explication. */}
@@ -239,6 +268,9 @@ export default function SelectField({
             )}
             {items.map((o, i) => {
               const isSelected = o.value === value;
+              // Le choix vide (« Tous les contrats ») n'est pas une valeur parmi
+              // d'autres : un filet le sépare de la liste.
+              const isLead = o.value === "" && i === 0 && items.length > 1;
               return (
                 <button
                   key={o.value || "__empty"}
@@ -250,23 +282,32 @@ export default function SelectField({
                   disabled={o.disabled}
                   onPointerEnter={() => !o.disabled && setActive(i)}
                   onClick={() => pick(i)}
-                  className={`flex min-h-touch w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-base transition-[background-color,color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] disabled:pointer-events-none disabled:opacity-40 ${
+                  className={`flex min-h-touch w-full shrink-0 items-center justify-between gap-4 rounded-lg px-3 py-2 text-left text-base transition-[background-color,color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] disabled:pointer-events-none disabled:opacity-40 ${
+                    // Choix courant : teinte teck + coche, comme l'onglet actif
+                    // de la nav. L'aplat teck plein reste aux actions primaires.
                     isSelected
-                      ? "bg-accent-500 text-white"
+                      ? "bg-accent-100 font-medium text-accent-800"
                       : o.value === ""
                         ? "text-brand-500"
                         : "text-brand-800"
                   } ${
                     // Ligne survolée ou visée au clavier : même repère pour les
                     // deux, sinon la souris et les flèches racontent deux
-                    // histoires différentes.
-                    i === active && !isSelected ? "bg-accent-100 text-brand-900" : ""
+                    // histoires différentes. Gris pierre : ne se confond pas
+                    // avec la teinte du choix courant.
+                    i === active && !isSelected ? "bg-brand-200/70 text-brand-900" : ""
+                  } ${
+                    isLead
+                      ? "relative mb-1.5 after:pointer-events-none after:absolute after:inset-x-3 after:-bottom-1 after:h-px after:bg-brand-100"
+                      : ""
                   }`}
                 >
                   <span className="truncate">{o.label}</span>
                   <span className="flex shrink-0 items-center gap-2">
                     {o.hint && (
-                      <span className={`text-sm ${isSelected ? "text-white/70" : "text-brand-500"}`}>
+                      <span
+                        className={`text-sm font-normal ${isSelected ? "text-accent-700" : "text-brand-500"}`}
+                      >
                         {o.hint}
                       </span>
                     )}
@@ -313,7 +354,7 @@ function CheckIcon() {
       strokeWidth={1.5}
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="h-4 w-4"
+      className="h-4 w-4 text-accent-600"
       aria-hidden="true"
     >
       <path d="M5 13l4 4L19 7" />

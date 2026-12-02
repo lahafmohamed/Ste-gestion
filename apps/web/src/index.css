@@ -92,6 +92,40 @@
     display: none;
   }
 
+  /* Barre fine en pierre, sans flèches : listes déroulantes et menus, où la
+     barre Windows d'origine (large, gris froid) mangeait la carte arrondie.
+     Chromium ignore les pseudo-éléments ::-webkit-scrollbar dès que
+     scrollbar-width/-color sont posés — et sa barre « thin » garde ses
+     flèches. D'où : pseudo-éléments là où ils existent (Chromium, Safari),
+     propriétés standard ailleurs (Firefox). */
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-track,
+  .scrollbar-thin::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    /* Bordure transparente + clip : pouce de 4px, détaché du bord. */
+    border: 3px solid transparent;
+    border-radius: 9999px;
+    background-clip: padding-box;
+    background-color: theme(colors.brand.300);
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+    background-color: theme(colors.brand.400);
+  }
+  .scrollbar-thin::-webkit-scrollbar-button {
+    display: none;
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    .scrollbar-thin {
+      scrollbar-width: thin;
+      scrollbar-color: theme(colors.brand.300) transparent;
+    }
+  }
+
   /* Ombres de débordement horizontal : signalent qu'un tableau continue hors
      écran (sur téléphone, un tableau coupé net semble complet). Astuce
      background-attachment local/scroll — zéro JS. Les caches « local »
