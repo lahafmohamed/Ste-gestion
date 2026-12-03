@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { USER_ROLE_LABELS, type Permission } from "@ste/shared";
@@ -29,11 +29,16 @@ import {
   type IconProps,
 } from "./icons";
 
+// Familles de postes : un filet les sépare dans l'en-tête et le tiroir, pour
+// que onze libellés de même poids ne se lisent plus comme une seule phrase.
+type NavGroup = "pilotage" | "production" | "donnees" | "finances" | "admin";
+
 type NavItem = {
   to: string;
   label: string;
   Icon: (p: IconProps) => JSX.Element;
   end: boolean;
+  group: NavGroup;
   /** Permission « Voir » du module ; absente = visible pour tout connecté. */
   perm?: Permission;
   /** Variante : visible si l'utilisateur a AU MOINS UNE de ces permissions. */
@@ -46,29 +51,81 @@ type NavEntry = NavItem & { enabled?: boolean };
 // permission ne voit pas le poste (la route redirige aussi, l'API refuse).
 const NAV: NavItem[] = (
   [
-    { to: "/", label: "Tableau de bord", Icon: IconDashboard, end: true },
-    { to: "/contracts", label: "Contrats", Icon: IconContract, end: false, perm: "contracts.view" },
-    { to: "/reception", label: "Réception", Icon: IconTruck, end: false, perm: "reception.view" },
-    { to: "/etalage", label: "Étalage", Icon: IconLogs, end: false, perm: "etalage.view" },
-    { to: "/debitage", label: "Débitage", Icon: IconSaw, end: false, perm: "debitage.view" },
-    { to: "/stock", label: "Stock", Icon: IconBox, end: false, perm: "stock.view" },
+    { to: "/", label: "Tableau de bord", Icon: IconDashboard, end: true, group: "pilotage" },
+    {
+      to: "/contracts",
+      label: "Contrats",
+      Icon: IconContract,
+      end: false,
+      group: "pilotage",
+      perm: "contracts.view",
+    },
+    // La chaîne du parc, dans l'ordre où le bois la parcourt.
+    {
+      to: "/reception",
+      label: "Réception",
+      Icon: IconTruck,
+      end: false,
+      group: "production",
+      perm: "reception.view",
+    },
+    {
+      to: "/etalage",
+      label: "Étalage",
+      Icon: IconLogs,
+      end: false,
+      group: "production",
+      perm: "etalage.view",
+    },
+    {
+      to: "/debitage",
+      label: "Débitage",
+      Icon: IconSaw,
+      end: false,
+      group: "production",
+      perm: "debitage.view",
+    },
+    {
+      to: "/stock",
+      label: "Stock",
+      Icon: IconBox,
+      end: false,
+      group: "production",
+      perm: "stock.view",
+    },
     {
       to: "/ventes",
       label: "Ventes",
       Icon: IconSales,
       end: false,
+      group: "production",
       enabled: FEATURES.sales,
       perm: "ventes.view",
     },
-    { to: "/empotage", label: "Empotage", Icon: IconContainer, end: false, perm: "empotage.view" },
+    {
+      to: "/empotage",
+      label: "Empotage",
+      Icon: IconContainer,
+      end: false,
+      group: "production",
+      perm: "empotage.view",
+    },
     // Référentiel, hors chaîne de production : rangé après les postes.
-    { to: "/camions", label: "Camions", Icon: IconFleet, end: false, perm: "camions.view" },
+    {
+      to: "/camions",
+      label: "Camions",
+      Icon: IconFleet,
+      end: false,
+      group: "donnees",
+      perm: "camions.view",
+    },
     // Repli terrain : classeurs Excel saisis sans réseau, importés en une fois.
     {
       to: "/import",
       label: "Import",
       Icon: IconImport,
       end: false,
+      group: "donnees",
       anyPerm: ["etalage.create", "debitage.create", "empotage.create"],
     },
     // Dépenses de tous les contrats : on règle par lot, d'un seul écran.
@@ -78,15 +135,24 @@ const NAV: NavItem[] = (
       label: "Dépenses",
       Icon: IconLedger,
       end: false,
+      group: "finances",
       anyPerm: ["finances.view", "depenses.view"],
     },
     // Ce qu'on doit à chaque compte (SODEFOR, Ibrahim…), tous contrats.
-    { to: "/comptes", label: "Comptes", Icon: IconBalance, end: false, perm: "finances.view" },
+    {
+      to: "/comptes",
+      label: "Comptes",
+      Icon: IconBalance,
+      end: false,
+      group: "finances",
+      perm: "finances.view",
+    },
     {
       to: "/compta",
       label: "Comptabilité",
       Icon: IconLedger,
       end: false,
+      group: "finances",
       enabled: FEATURES.accounting,
       perm: "compta.view",
     },
@@ -95,6 +161,7 @@ const NAV: NavItem[] = (
       label: "Rapport",
       Icon: IconReport,
       end: false,
+      group: "finances",
       enabled: FEATURES.report,
       perm: "rapport.view",
     },
@@ -102,7 +169,14 @@ const NAV: NavItem[] = (
 ).filter((n) => n.enabled !== false);
 
 const ADMIN_NAV: NavItem[] = [
-  { to: "/admin", label: "Admin", Icon: IconUsers, end: false, perm: "users.manage" },
+  {
+    to: "/admin",
+    label: "Admin",
+    Icon: IconUsers,
+    end: false,
+    group: "admin",
+    perm: "users.manage",
+  },
 ];
 
 function logout() {
@@ -131,8 +205,22 @@ function Avatar({ name, size = "sm" }: { name: string; size?: "sm" | "md" }) {
   );
 }
 
-// Liste verticale (drawer) : la ligne active est une pastille teck claire, son
-// icône prend l'accent. Même vocabulaire que les onglets de l'en-tête.
+// Poste courant : aplat teck-200, nettement plus soutenu que le survol
+// (pierre-100). Avant, accent-100 à 70 % et brand-100 étaient deux beiges
+// presque égaux : on ne trouvait pas le poste courant d'un coup d'œil. Pas de
+// filet : cerclé, l'onglet passait pour un bouton à côté de « + Contrat ».
+// Même graisse dans les deux états : l'onglet ne change pas de largeur, la
+// rangée ne bouge pas. Partagé par l'en-tête et le tiroir.
+const NAV_ACTIVE = "bg-accent-200 text-accent-900";
+const NAV_ICON = (active: boolean) => (active ? "text-accent-600" : "text-brand-500");
+
+/** L'entrée ouvre une nouvelle famille — calculé sur la liste DÉJÀ filtrée par
+ *  les droits : un rôle sans finances n'a ni filet orphelin ni filet doublé. */
+const opensGroup = (nav: NavItem[], i: number) => i > 0 && nav[i].group !== nav[i - 1].group;
+
+// Liste verticale (drawer) : mêmes familles que l'en-tête, séparées par un
+// filet — pas de titres de section, qui coûteraient une ligne chacun sur un
+// téléphone où les dernières entrées passent déjà sous le pli.
 function NavList({
   nav,
   user,
@@ -145,37 +233,37 @@ function NavList({
   return (
     <>
       <nav aria-label="Navigation" className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
-        {nav.map((n) => (
-          <NavLink
-            key={n.to}
-            to={n.to}
-            end={n.end}
-            onClick={onNavigate}
-            className={({ isActive }) =>
-              // min-h-touch : cible tactile 44px (le drawer se navigue au pouce).
-              `flex min-h-touch items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500 ${
-                isActive
-                  ? "bg-accent-100/70 text-accent-800"
-                  : "text-brand-600 hover:bg-brand-100 hover:text-brand-900 active:bg-brand-200"
-              }`
-            }
-          >
-            {({ isActive }) => (
-              <>
-                <n.Icon
-                  width={20}
-                  height={20}
-                  className={`shrink-0 ${isActive ? "text-accent-600" : "text-brand-500"}`}
-                />
-                {n.label}
-              </>
-            )}
-          </NavLink>
+        {nav.map((n, i) => (
+          <Fragment key={n.to}>
+            {opensGroup(nav, i) && <hr aria-hidden className="mx-3 my-1.5 border-brand-100" />}
+            <NavLink
+              to={n.to}
+              end={n.end}
+              onClick={onNavigate}
+              className={({ isActive }) =>
+                // min-h-touch : cible tactile 44px (le drawer se navigue au pouce).
+                `flex min-h-touch items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500 ${
+                  isActive
+                    ? NAV_ACTIVE
+                    : "text-brand-600 hover:bg-brand-100 hover:text-brand-900 active:bg-brand-200"
+                }`
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <n.Icon width={20} height={20} className={`shrink-0 ${NAV_ICON(isActive)}`} />
+                  {n.label}
+                </>
+              )}
+            </NavLink>
+          </Fragment>
         ))}
       </nav>
       {user && (
-        <div className="mt-2 border-t border-brand-100 pt-3">
-          <div className="flex items-center gap-3 px-2">
+        <div className="mt-2 border-t border-brand-100 pt-3 short:pt-1">
+          {/* Téléphone en paysage : l'identité cède sa place aux liens (le nom
+              reste dans le menu du compte de l'en-tête). */}
+          <div className="flex items-center gap-3 px-2 short:hidden">
             <Avatar name={user.name} size="md" />
             <div className="min-w-0">
               <div className="truncate text-sm font-medium text-brand-900">{user.name}</div>
@@ -199,47 +287,80 @@ function NavList({
 // Onglets de navigation principaux — dans l'en-tête, sur la ligne du logo, à
 // partir de lg. En dessous c'est le drawer qui porte la navigation : les neuf
 // postes ne tiennent pas à côté de la marque et des actions sans défiler.
-// Entre lg et `navicons` (1720 px) seuls les libellés s'affichent : des icônes
+// Entre lg et `navicons` (1760 px) seuls les libellés s'affichent : des icônes
 // maison seules ne se devinent pas, un mot si. L'icône s'ajoute au libellé
 // quand la place existe (onze onglets avec icônes débordaient à 1536 px).
+// Un filet court sépare les familles (pilotage, chaîne du parc, données,
+// finances) : onze libellés de même poids se lisaient comme une seule phrase.
 // `className` porte le display : deux utilitaires de display dans la même
 // classe ne se départageraient pas de façon fiable.
 // Cible : le lien fait 44px de haut (tablette paysage = lg, pilotée au doigt),
 // la pastille visible garde ses 36px — l'en-tête ne s'alourdit pas.
+// Pas de `title` : le libellé est toujours écrit, l'infobulle le répétait.
 function NavTabs({ nav, className }: { nav: NavItem[]; className: string }) {
+  const ref = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  // Rangée qui défile (1024 à ~1280 px) : l'onglet courant, atteint par un
+  // lien de la page ou au rechargement, restait caché sous le fondu de droite
+  // (Comptes à 1024 px). On l'amène juste à l'intérieur du fondu — au
+  // changement de page, et quand la rangée change de largeur : tablette
+  // tournée en paysage (la rangée, masquée sous lg, apparaît alors), fenêtre
+  // rétrécie.
+  useEffect(() => {
+    const row = ref.current;
+    if (!row) return;
+    const reveal = () => {
+      const tab = row.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!tab || row.scrollWidth <= row.clientWidth) return;
+      const fade = parseFloat(getComputedStyle(row).scrollPaddingInlineStart) || 0;
+      const r = row.getBoundingClientRect();
+      const t = tab.getBoundingClientRect();
+      if (t.left < r.left + fade) row.scrollLeft -= r.left + fade - t.left;
+      else if (t.right > r.right - fade) row.scrollLeft += t.right - (r.right - fade);
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [pathname]);
+
   return (
     <nav
+      ref={ref}
       // scroll-fade-x : quand la rangée déborde (petit portable, modules en
       // plus), le bord s'estompe du côté où il reste des onglets au lieu de
       // couper un libellé net. Même repère que les Tabs des fiches.
       className={`scrollbar-none scroll-fade-x items-center gap-0.5 overflow-x-auto ${className}`}
       aria-label="Navigation principale"
     >
-      {nav.map((n) => (
-        <NavLink
-          key={n.to}
-          to={n.to}
-          end={n.end}
-          title={n.label}
-          className="group flex h-11 shrink-0 items-center rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-500"
-        >
-          {({ isActive }) => (
-            <span
-              className={`flex h-9 items-center gap-2 whitespace-nowrap rounded-lg px-2 text-sm font-medium transition-colors 2xl:px-2.5 ${
-                isActive
-                  ? "bg-accent-100/70 text-accent-800"
-                  : "text-brand-600 group-hover:bg-brand-100 group-hover:text-brand-900 group-active:bg-brand-200"
-              }`}
-            >
-              <n.Icon
-                width={20}
-                height={20}
-                className={`hidden shrink-0 navicons:block ${isActive ? "text-accent-600" : "text-brand-500"}`}
-              />
-              {n.label}
-            </span>
+      {nav.map((n, i) => (
+        <Fragment key={n.to}>
+          {opensGroup(nav, i) && (
+            <span aria-hidden className="mx-1.5 h-5 w-px shrink-0 bg-brand-200" />
           )}
-        </NavLink>
+          <NavLink
+            to={n.to}
+            end={n.end}
+            className="group flex h-11 shrink-0 items-center rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-500"
+          >
+            {({ isActive }) => (
+              <span
+                className={`flex h-9 items-center gap-2 whitespace-nowrap rounded-lg px-2 text-sm font-medium transition-colors duration-150 2xl:px-2.5 ${
+                  isActive
+                    ? NAV_ACTIVE
+                    : "text-brand-600 group-hover:bg-brand-100 group-hover:text-brand-900 group-active:bg-brand-200"
+                }`}
+              >
+                <n.Icon
+                  width={20}
+                  height={20}
+                  className={`hidden shrink-0 navicons:block ${NAV_ICON(isActive)}`}
+                />
+                {n.label}
+              </span>
+            )}
+          </NavLink>
+        </Fragment>
       ))}
     </nav>
   );
@@ -248,7 +369,8 @@ function NavTabs({ nav, className }: { nav: NavItem[]; className: string }) {
 // Actions du compte repliées derrière un seul déclencheur — c'est ce qui rend
 // à la navigation la largeur qu'elles occupaient sur la ligne du logo.
 // « + Contrat » reste dehors : c'est l'action que le bureau répète, l'enterrer
-// d'un cran la punirait.
+// d'un cran la punirait. « Contrats » n'y figure plus : c'est un onglet (et
+// une ligne du tiroir), le menu le répétait à toutes les largeurs.
 function ActionsMenu({ user }: { user: ReturnType<typeof getUser> }) {
   const can = useCan();
   const [open, setOpen] = useState(false);
@@ -323,12 +445,6 @@ function ActionsMenu({ user }: { user: ReturnType<typeof getUser> }) {
                 </div>
               </div>
             </div>
-          )}
-          {can("contracts.view") && (
-            <Link to="/contracts" onClick={() => setOpen(false)} className={itemCls}>
-              <IconContract width={18} height={18} className="text-brand-500" />
-              Contrats
-            </Link>
           )}
           {can("users.manage") && (
             <Link to="/admin" onClick={() => setOpen(false)} className={itemCls}>
