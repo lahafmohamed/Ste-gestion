@@ -108,6 +108,7 @@ export function KpiStrip({
   children,
   cols = 4,
   stack = false,
+  late = false,
   className = "",
 }: {
   children: ReactNode;
@@ -115,6 +116,9 @@ export function KpiStrip({
   cols?: 3 | 4;
   /** Une cellule par ligne sous sm (montants longs). */
   stack?: boolean;
+  /** 4 colonnes seulement dès lg, 2 de sm à lg : montants FCFA à 9 chiffres,
+   * coupés par l'overflow à 4 par ligne sur tablette (768–1023 px). */
+  late?: boolean;
   className?: string;
 }) {
   return (
@@ -124,7 +128,9 @@ export function KpiStrip({
       } ${
         cols === 3
           ? "sm:grid-cols-3 sm:[&>:last-child:nth-child(odd)]:col-span-1"
-          : "md:grid-cols-4 md:[&>:last-child:nth-child(odd)]:col-span-1"
+          : late
+            ? "sm:grid-cols-2 lg:grid-cols-4 lg:[&>:last-child:nth-child(odd)]:col-span-1"
+            : "md:grid-cols-4 md:[&>:last-child:nth-child(odd)]:col-span-1"
       }${className ? ` ${className}` : ""}`}
     >
       {children}

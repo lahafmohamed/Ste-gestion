@@ -35,6 +35,7 @@ import {
   IconTruck,
 } from "../components/icons";
 import CloseContractButton from "../components/CloseContractButton";
+import { accountOf } from "../components/ExpenseAccounts";
 
 // Tableau de bord — huit cartes en deux rangées de quatre. En haut, le
 // chemin du bois : en brousse, sur parc, non cubés, à scier. En bas, ce qui
@@ -785,16 +786,19 @@ function CardSkeleton() {
 }
 
 // ── Compte IBE ─────────────────────────────────────────────────────────
-// Ibrahim, payé au cubage diamètre (prix × m³ étalé Ø) : le poste IBRAHIM
-// de chaque contrat, réglé par bons. Même calcul que la page Comptes :
-// solde net, tous contrats, clôturés compris.
+// Ibrahim, payé au cubage diamètre (prix × m³ étalé Ø) et au sous-cubage
+// (camions × prix) : un seul compte depuis le 2026-12-03, réglé par bons.
+// Même calcul que la page Comptes : solde net, tous contrats, clôturés
+// compris ; une ligne par contrat, ses deux postes nets.
 
 const dateFr = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
 
 function IbeCard() {
   const q = useQuery({ queryKey: ["expenses", "all"], queryFn: expensesApi.all });
   const acc = useMemo(() => {
-    const rows = (q.data ?? []).filter((r) => r.kind === "computed" && r.key === "IBRAHIM");
+    const rows = (q.data ?? []).filter(
+      (r) => r.kind === "computed" && r.key !== null && accountOf(r.key) === "IBRAHIM"
+    );
     const amount = rows.reduce((s, r) => s + Number(r.amount), 0);
     const paid = rows.reduce((s, r) => s + Number(r.paidAmount ?? 0), 0);
     const balance = Math.abs(amount - paid) < 1 ? 0 : amount - paid;
@@ -802,10 +806,20 @@ function IbeCard() {
       (m, r) => (r.paidAt && (!m || r.paidAt > m) ? r.paidAt : m),
       null
     );
-    // Les restes d'arrondi (quelques centaines de FCFA) ne font pas une ligne.
-    const open = rows
-      .filter((r) => Math.abs(Number(r.due)) >= 1000)
-      .sort((a, b) => Math.abs(Number(b.due)) - Math.abs(Number(a.due)));
+    // Solde net par contrat (cubage + sous-cubage). Les restes d'arrondi
+    // (quelques centaines de FCFA) ne font pas une ligne.
+    const byContract = new Map<
+      string,
+      { rowId: string; contractCode: string; contractStatus: string; due: number }
+    >();
+    for (const r of rows) {
+      const c = byContract.get(r.contractId);
+      if (c) c.due += Number(r.due);
+      else byContract.set(r.contractId, { ...r, due: Number(r.due) });
+    }
+    const open = [...byContract.values()]
+      .filter((r) => Math.abs(r.due) >= 1000)
+      .sort((a, b) => Math.abs(b.due) - Math.abs(a.due));
     return { rows, amount, paid, balance, lastPaid, open };
   }, [q.data]);
 
@@ -814,7 +828,7 @@ function IbeCard() {
       to="/comptes"
       icon={<IconLedger {...ICON} />}
       title="Compte IBE"
-      subtitle="Ibrahim · cubage au diamètre"
+      subtitle="Cubage et sous-cubage"
     >
       {children}
     </ParcCard>
@@ -822,7 +836,9 @@ function IbeCard() {
   if (q.isError) return card(<DetailNote>Compte indisponible pour l'instant.</DetailNote>);
   if (!q.data) return card(<CardSkeleton />);
   if (acc.rows.length === 0) {
-    return card(<DetailNote>Aucun cubage Ibrahim sur les contrats pour l'instant.</DetailNote>);
+    return card(
+      <DetailNote>Aucun cubage ni sous-cubage Ibrahim sur les contrats pour l'instant.</DetailNote>
+    );
   }
 
   const { balance } = acc;
@@ -840,7 +856,7 @@ function IbeCard() {
       {shown.length > 0 && (
         <DetailRows>
           {shown.map((r) => {
-            const due = Number(r.due);
+            const due = r.due;
             return (
               <DetailRow
                 key={r.rowId}
@@ -860,7 +876,7 @@ function IbeCard() {
         </DetailRows>
       )}
       <CardFoot>
-        <FootItem label="Dû, cubage × prix + bonus" value={fmtFcfa(acc.amount)} />
+        <FootItem label="Dû, cubage et sous-cubage + bonus" value={fmtFcfa(acc.amount)} />
         <FootItem
           label="Payé, bons"
           value={fmtFcfa(acc.paid)}

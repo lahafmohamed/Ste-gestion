@@ -8,12 +8,22 @@ import {
 } from "@ste/shared";
 import {
   AccountList,
-  BalanceBadge,
   BonusForm,
+  HISTO_MARK,
+  SoldeCell,
+  SoldeFigure,
+  SoldeText,
   TransferForm,
+  accountOf,
   buildAccounts,
+  clean,
+  effect,
   fmtDate,
+  partOf,
+  postLabel,
+  statement,
   type Account,
+  type ExpenseKey,
 } from "../components/ExpenseAccounts";
 import { PageHeader } from "../components/Layout";
 import Badge from "../components/ui/Badge";
@@ -47,11 +57,6 @@ function isView(v: string | null): v is View {
   return VIEW_KEYS.includes(v as View);
 }
 
-/** Écart d'arrondi (centimes du m³ × prix) : ne fait pas un solde. */
-function clean(n: number): number {
-  return Math.abs(n) < 1 ? 0 : n;
-}
-
 function Count({ n }: { n: number }) {
   if (n === 0) return null;
   return (
@@ -62,20 +67,6 @@ function Count({ n }: { n: number }) {
 }
 
 // ── Tableau contrat × compte ────────────────────────────────────────────
-
-/** Solde d'une case : ambre = on lui doit, vert = avance versée. */
-function SoldeCell({ due }: { due: number | null }) {
-  if (due === null) return <span className="text-brand-500">—</span>;
-  if (due > 0) return <span className="font-medium text-amber-700">{fmtInt(due)}</span>;
-  if (due < 0)
-    return (
-      <span className="text-parc-800">
-        {fmtInt(-due)}
-        <span className="block text-xs">avance</span>
-      </span>
-    );
-  return <span className="text-brand-500">à jour</span>;
-}
 
 function AccountGrid({ rows, accounts }: { rows: ExpenseRowDTO[]; accounts: Account[] }) {
   const extras = rows.filter((r) => r.kind === "extra");
@@ -98,7 +89,11 @@ function AccountGrid({ rows, accounts }: { rows: ExpenseRowDTO[]; accounts: Acco
         };
         m.set(r.contractId, c);
       }
-      if (r.kind === "computed" && r.key) c.byKey.set(r.key, Number(r.due));
+      if (r.kind === "computed" && r.key) {
+        // Un compte peut porter plusieurs postes (Ibrahim : cubage + sous-cubage).
+        const id = accountOf(r.key);
+        c.byKey.set(id, (c.byKey.get(id) ?? 0) + Number(r.due));
+      }
       else c.extra = (c.extra ?? 0) + Number(r.due);
     }
     return [...m.values()];
@@ -140,12 +135,12 @@ function AccountGrid({ rows, accounts }: { rows: ExpenseRowDTO[]; accounts: Acco
                   </Td>
                   {accounts.map((a) => (
                     <Td key={a.key} num className="whitespace-nowrap py-2">
-                      <SoldeCell due={c.byKey.has(a.key) ? clean(c.byKey.get(a.key)!) : null} />
+                      <SoldeCell stack v={c.byKey.has(a.key) ? clean(c.byKey.get(a.key)!) : null} />
                     </Td>
                   ))}
                   {extras.length > 0 && (
                     <Td num className="whitespace-nowrap py-2 pr-0">
-                      <SoldeCell due={c.extra === null ? null : clean(c.extra)} />
+                      <SoldeCell stack v={c.extra === null ? null : clean(c.extra)} />
                     </Td>
                   )}
                 </tr>
@@ -156,12 +151,12 @@ function AccountGrid({ rows, accounts }: { rows: ExpenseRowDTO[]; accounts: Acco
                 <Td className="py-2 pr-4 text-brand-900">Solde du compte</Td>
                 {accounts.map((a) => (
                   <Td key={a.key} num className="whitespace-nowrap py-2">
-                    <SoldeCell due={a.balance} />
+                    <SoldeCell stack v={a.balance} />
                   </Td>
                 ))}
                 {extras.length > 0 && (
                   <Td num className="whitespace-nowrap py-2 pr-0">
-                    <SoldeCell due={clean(extraTotal)} />
+                    <SoldeCell stack v={clean(extraTotal)} />
                   </Td>
                 )}
               </tr>
@@ -178,31 +173,10 @@ function AccountGrid({ rows, accounts }: { rows: ExpenseRowDTO[]; accounts: Acco
 }
 
 // ── Historique (relevé) ─────────────────────────────────────────────────
-// Le dû d'un poste n'a pas de date (m³ × prix recalculé à la volée) : le
-// relevé part du dû calculé à ce jour, ajoute les bonus, retire les
-// règlements. Il finit exactement sur le solde du compte. Avec « Tous », pas
-// de solde courant : il mélangerait des comptes qui ne se compensent pas.
+// Calcul du relevé : `statement` (ExpenseAccounts). Avec « Tous », pas de
+// solde courant : il mélangerait des comptes qui ne se compensent pas.
 
 const EXTRA = "EXTRA";
-const HISTO_MARK = /^\[Historique Numbers[^\]]*\]\s*/;
-
-/** Effet sur le solde : un bonus l'augmente, un règlement le baisse. */
-function effect(e: AccountEventDTO): number {
-  return e.kind === "bonus" ? Number(e.amount) : -Number(e.amount);
-}
-
-/** `extra` : dépenses ajoutées, sans tiers derrière — « reste à payer ». */
-function SoldeText({ v, extra = false }: { v: number; extra?: boolean }) {
-  const n = clean(v);
-  if (n > 0)
-    return (
-      <span className="text-amber-700">
-        {extra ? "reste à payer" : "on lui doit"} {fmtInt(n)}
-      </span>
-    );
-  if (n < 0) return <span className="text-parc-800">avance {fmtInt(-n)}</span>;
-  return <span>à jour</span>;
-}
 
 function eventTitle(e: AccountEventDTO): string {
   if (e.kind === "bonus") return "Bonus accordé";
@@ -213,7 +187,9 @@ function eventTitle(e: AccountEventDTO): string {
       : `Avance reçue de ${other} · ${e.voucherNumber}`;
   }
   const method = e.method ? PAYMENT_METHOD_LABELS[e.method] : "";
-  return `Bon ${e.voucherNumber} · ${method}${e.reference ? ` n° ${e.reference}` : ""}`;
+  // Repris du classeur : la « référence » est le texte cité dans la note.
+  const ref = e.reference && !HISTO_MARK.test(e.note ?? "") ? ` n° ${e.reference}` : "";
+  return `Bon ${e.voucherNumber} · ${method}${ref}`;
 }
 
 function AccountHistory({ rows, accounts }: { rows: ExpenseRowDTO[]; accounts: Account[] }) {
@@ -241,8 +217,9 @@ function AccountHistory({ rows, accounts }: { rows: ExpenseRowDTO[]; accounts: A
       </QueryError>
     );
 
-  const inAccount = (key: string | null) =>
-    account === "all" || (account === EXTRA ? key === null : key === account);
+  const inAccount = (key: ExpenseKey | null) =>
+    account === "all" ||
+    (account === EXTRA ? key === null : key !== null && accountOf(key) === account);
   const events = q.data.filter(
     (e) => inAccount(e.key) && (!contractId || e.contractId === contractId)
   );
@@ -250,22 +227,16 @@ function AccountHistory({ rows, accounts }: { rows: ExpenseRowDTO[]; accounts: A
   // Relevé d'un seul compte : dû calculé du jour (hors bonus, datés à part),
   // puis solde après chaque mouvement, du plus ancien au plus récent.
   const single = account !== "all";
+  // Compte à plusieurs postes choisi : chaque mouvement dit son poste.
+  const multi = (accounts.find((a) => a.key === account)?.parts.length ?? 0) > 1;
   const accRows = rows.filter(
     (r) =>
-      (account === EXTRA ? r.kind === "extra" : r.kind === "computed" && r.key === account) &&
+      (account === EXTRA
+        ? r.kind === "extra"
+        : r.kind === "computed" && r.key !== null && accountOf(r.key) === account) &&
       (!contractId || r.contractId === contractId)
   );
-  const bonusOf = (r: ExpenseRowDTO) => r.bonuses.reduce((s, b) => s + Number(b.amount), 0);
-  const opening = accRows.reduce((s, r) => s + Number(r.amount) - bonusOf(r), 0);
-  const amount = accRows.reduce((s, r) => s + Number(r.amount), 0);
-  const paid = accRows.reduce((s, r) => s + Number(r.paidAmount ?? 0), 0);
-  const bonus = accRows.reduce((s, r) => s + bonusOf(r), 0);
-  const after = new Map<string, number>();
-  let run = opening;
-  for (const e of events) {
-    run += effect(e);
-    after.set(e.id, run);
-  }
+  const { opening, amount, paid, bonus, after } = statement(accRows, events);
   const shown = [...events].reverse();
 
   return (
@@ -292,18 +263,12 @@ function AccountHistory({ rows, accounts }: { rows: ExpenseRowDTO[]; accounts: A
 
       {single && (
         <Card pad="sm" className="mt-4">
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
             <div className="min-w-0 text-sm tabular-nums text-brand-600">
               Dû calculé à ce jour {fmtFcfa(amount)}
               {bonus > 0 && ` (dont bonus ${fmtFcfa(bonus)})`} · payé {fmtFcfa(paid)}
             </div>
-            {account === EXTRA && clean(amount - paid) > 0 ? (
-              <Badge tone="amber" size="md">
-                Reste à payer {fmtFcfa(clean(amount - paid))}
-              </Badge>
-            ) : (
-              <BalanceBadge balance={clean(amount - paid)} size="md" />
-            )}
+            <SoldeFigure v={amount - paid} extra={account === EXTRA} align="wrap" />
           </div>
         </Card>
       )}
@@ -323,7 +288,11 @@ function AccountHistory({ rows, accounts }: { rows: ExpenseRowDTO[]; accounts: A
                 <li key={e.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 py-2.5">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2">
-                      {!single && <span className="font-medium text-brand-900">{e.label}</span>}
+                      {(!single || multi) && (
+                        <span className="font-medium text-brand-900">
+                          {single ? partOf(e.key) : postLabel(e.key, e.label)}
+                        </span>
+                      )}
                       <Link
                         to={`/contracts/${e.contractId}`}
                         className={`underline-offset-2 hover:underline ${
@@ -398,6 +367,9 @@ function AccountHistory({ rows, accounts }: { rows: ExpenseRowDTO[]; accounts: A
 
 // ── Dépenses ajoutées à payer ───────────────────────────────────────────
 
+/** Marque d'import « [Historique Numbers …] », où qu'elle soit dans la note. */
+const MARK_ANYWHERE = /\s*\[Historique Numbers[^\]]*\]/g;
+
 function ExtrasDue({ rows, canEdit }: { rows: ExpenseRowDTO[]; canEdit: boolean }) {
   const groups = useMemo(() => {
     const m = new Map<string, ExpenseRowDTO[]>();
@@ -418,62 +390,70 @@ function ExtrasDue({ rows, canEdit }: { rows: ExpenseRowDTO[]; canEdit: boolean 
       </EmptyState>
     );
 
+  // Une surface, un bloc par contrat (avant : un titre et une carte chacun),
+  // même lecture que l'onglet Par compte.
   return (
-    <div className="flex flex-col gap-6">
-      {groups.map((g) => {
-        const c = g[0];
-        const due = g.reduce((s, r) => s + Number(r.due), 0);
-        return (
-          <section key={c.contractId}>
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-              <h2 className="flex items-center gap-2 text-base font-semibold text-brand-900">
-                <Link to={`/contracts/${c.contractId}`} className="underline-offset-2 hover:underline">
-                  {c.contractCode}
-                </Link>
-                {c.contractStatus === "CLOSED" && <Badge>Clôturé</Badge>}
-              </h2>
-              <div className="flex items-center gap-3">
-                <span className="text-sm tabular-nums text-brand-600">{fmtFcfa(due)} à payer</span>
-                {canEdit && (
+    <Card pad="none">
+      <ul className="divide-y divide-brand-100">
+        {groups.map((g) => {
+          const c = g[0];
+          const due = g.reduce((s, r) => s + Number(r.due), 0);
+          return (
+            <li key={c.contractId} className="px-4 py-3.5">
+              <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                <div className="min-w-0">
                   <Link
-                    to={`/depenses?payer=${c.contractId}`}
-                    className={buttonCls("secondary", "xs")}
+                    to={`/contracts/${c.contractId}`}
+                    className="text-base font-semibold text-brand-900 underline-offset-2 hover:underline"
                   >
-                    Payer
+                    {c.contractCode}
                   </Link>
-                )}
+                  {c.contractStatus === "CLOSED" && (
+                    <span className="ml-2 text-sm text-brand-500">clôturé</span>
+                  )}
+                </div>
+                <div className="flex items-end gap-3">
+                  <SoldeFigure v={due} extra align="wrap" />
+                  {canEdit && (
+                    <Link
+                      to={`/depenses?payer=${c.contractId}`}
+                      className={buttonCls("secondary", "sm")}
+                    >
+                      Payer
+                    </Link>
+                  )}
+                </div>
               </div>
-            </div>
-            <Card pad="sm">
-              <ul className="divide-y divide-brand-100">
-                {g.map((r) => (
-                  <li key={r.rowId} className="flex flex-wrap items-start gap-x-4 gap-y-1 py-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium text-brand-900">{r.label}</div>
-                      <div className="text-sm text-brand-500">
-                        {r.date && <span className="tabular-nums">{fmtDate(r.date)}</span>}
-                        {r.date && r.detail && " · "}
-                        {r.detail}
-                      </div>
-                    </div>
-                    <div className="ml-auto text-right tabular-nums">
-                      <div className="whitespace-nowrap font-medium text-brand-900">
-                        {fmtFcfa(r.amount)}
-                      </div>
-                      {r.paidAmount && (
-                        <div className="whitespace-nowrap text-xs text-amber-700">
-                          reste {fmtFcfa(r.due)}
+              <ul className="mt-2 divide-y divide-brand-100 border-t border-brand-100">
+                {g.map((r) => {
+                  const detail = r.detail?.replace(MARK_ANYWHERE, "").trim() || null;
+                  return (
+                    <li key={r.rowId} className="flex flex-wrap items-start gap-x-4 gap-y-1 py-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-brand-900">{r.label}</div>
+                        <div className="text-sm text-pretty text-brand-600">
+                          {r.date && <span className="tabular-nums">{fmtDate(r.date)}</span>}
+                          {r.date && detail && " · "}
+                          {detail}
                         </div>
-                      )}
-                    </div>
-                  </li>
-                ))}
+                      </div>
+                      <div className="ml-auto text-right tabular-nums">
+                        <div className="whitespace-nowrap text-brand-900">{fmtInt(r.amount)}</div>
+                        {r.paidAmount && (
+                          <div className="whitespace-nowrap text-sm text-amber-700">
+                            reste {fmtInt(r.due)}
+                          </div>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
-            </Card>
-          </section>
-        );
-      })}
-    </div>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
   );
 }
 
@@ -503,7 +483,9 @@ function AdvancesAndBonuses({
 
   const withAdvance = accounts.filter((a) => a.rows.some((r) => Number(r.due) < 0));
   const bonuses = accounts.flatMap((a) =>
-    a.rows.flatMap((r) => r.bonuses.map((b) => ({ ...b, account: a.label, row: r })))
+    a.rows.flatMap((r) =>
+      r.bonuses.map((b) => ({ ...b, account: postLabel(r.key, a.label), row: r }))
+    )
   );
   bonuses.sort((x, y) => y.grantedAt.localeCompare(x.grantedAt));
   const bonusTotal = bonuses.reduce((s, b) => s + Number(b.amount), 0);
@@ -528,8 +510,9 @@ function AdvancesAndBonuses({
           <ul className="mt-3 flex flex-col gap-3">
             {withAdvance.map((a) => {
               const adv = a.rows.filter((r) => Number(r.due) < 0);
-              const targets = a.rows.filter((r) => Number(r.due) > 0);
-              const owedElsewhere = targets.reduce((s, r) => s + Number(r.due), 0);
+              const owing = a.rows.filter((r) => Number(r.due) > 0);
+              const owedElsewhere = owing.reduce((s, r) => s + Number(r.due), 0);
+              const multi = a.parts.length > 1;
               return (
                 <li key={a.key}>
                   <Card pad="sm">
@@ -542,24 +525,34 @@ function AdvancesAndBonuses({
                           </div>
                         )}
                       </div>
-                      <BalanceBadge balance={a.balance} size="md" />
+                      <SoldeFigure v={a.balance} align="wrap" />
                     </div>
                     <ul className="mt-2 divide-y divide-brand-100 border-t border-brand-100">
                       {adv.map((r) => {
                         const open = action?.rowId === r.rowId ? action.kind : null;
+                        // Un report reste dans son poste (cubage → cubage).
+                        const targets = owing.filter((t) => t.key === r.key);
                         return (
                           <li key={r.rowId} className="py-2">
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                              <div className="min-w-0 flex-1">
-                                <Link
-                                  to={`/contracts/${r.contractId}`}
-                                  className="font-medium text-brand-900 underline-offset-2 hover:underline"
-                                >
-                                  {r.contractCode}
-                                </Link>
-                                {r.contractStatus === "CLOSED" && (
-                                  <Badge className="ml-2">Clôturé</Badge>
-                                )}
+                            {/* Téléphone : contrat | solde, puis les boutons dessous. */}
+                            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-2 sm:flex sm:flex-wrap sm:items-center">
+                              <div className="min-w-0 sm:flex-1">
+                                <div className="flex flex-wrap items-baseline gap-x-2">
+                                  <Link
+                                    to={`/contracts/${r.contractId}`}
+                                    className="whitespace-nowrap font-medium text-brand-900 underline-offset-2 hover:underline"
+                                  >
+                                    {r.contractCode}
+                                  </Link>
+                                  {multi && (
+                                    <span className="whitespace-nowrap text-brand-800">
+                                      {partOf(r.key)}
+                                    </span>
+                                  )}
+                                  {r.contractStatus === "CLOSED" && (
+                                    <span className="text-sm text-brand-500">clôturé</span>
+                                  )}
+                                </div>
                                 <div className="text-sm tabular-nums text-brand-500">
                                   <span className="whitespace-nowrap">dû {fmtFcfa(r.amount)}</span>
                                   {" · "}
@@ -568,18 +561,18 @@ function AdvancesAndBonuses({
                                   </span>
                                 </div>
                               </div>
-                              <Badge tone="parc" size="md">
-                                Avance {fmtFcfa(-Number(r.due))}
-                              </Badge>
+                              <span className="tabular-nums">
+                                <SoldeCell v={Number(r.due)} />
+                              </span>
                               {canEdit && (
-                                <span className="flex gap-2">
+                                <span className="col-span-2 flex flex-wrap gap-2">
                                   {targets.length > 0 && (
                                     <Button
                                       size="xs"
                                       onClick={() => toggle(r.rowId, "transfer")}
                                       aria-expanded={open === "transfer"}
                                     >
-                                      Transférer
+                                      Reporter l'avance
                                     </Button>
                                   )}
                                   <Button
@@ -594,7 +587,7 @@ function AdvancesAndBonuses({
                             </div>
                             {open === "transfer" && (
                               <TransferForm
-                                label={a.label}
+                                label={postLabel(r.key, a.label)}
                                 from={r}
                                 targets={targets}
                                 onCancel={() => setAction(null)}
@@ -605,7 +598,11 @@ function AdvancesAndBonuses({
                               />
                             )}
                             {open === "bonus" && (
-                              <BonusForm label={a.label} row={r} onCancel={() => setAction(null)} />
+                              <BonusForm
+                                label={postLabel(r.key, a.label)}
+                                row={r}
+                                onCancel={() => setAction(null)}
+                              />
                             )}
                           </li>
                         );
@@ -634,7 +631,7 @@ function AdvancesAndBonuses({
         <div className="mt-3">
           <EmptyState>
             Aucun bonus. Un bonus s'ajoute au dû d'un compte sur un contrat, sans changer le prix
-            au m³ (bouton « Bonus » de l'onglet Par compte).
+            au m³ (onglet Par compte : ouvrir le relevé d'un contrat).
           </EmptyState>
         </div>
       ) : (
@@ -792,13 +789,12 @@ export default function ComptesPage() {
               </Notice>
             )}
 
-            <KpiStrip cols={4} stack className="tabular-nums">
+            <KpiStrip cols={4} stack late className="tabular-nums">
               <Kpi
                 bare
                 label="À payer en tout"
                 value={fmtFcfa(weOwe + extrasDue)}
                 hint="comptes et dépenses ajoutées"
-                tone="accent"
               />
               <Kpi
                 bare

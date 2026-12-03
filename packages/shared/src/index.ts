@@ -1043,6 +1043,11 @@ export type ExpenseRowDTO = {
   label: string;
   /** Précision : « 412,350 m³ brousse », « forfait », note de la dépense… */
   detail: string | null;
+  /**
+   * Base du dû d'un poste calculé, hors bonus : quantité × prix de la fiche
+   * (quantité null = forfait). Null pour une dépense ajoutée.
+   */
+  basis: { quantity: string | null; unit: string | null; unitPrice: string } | null;
   /** Montant actuel (calculé à la volée pour un poste). */
   amount: string;
   /** Date de la dépense ajoutée ; null pour un poste calculé. */
