@@ -111,6 +111,13 @@ export const PERMISSION_MODULES: readonly PermissionModule[] = [
     },
   },
   {
+    key: "depenses",
+    label: "Dépenses sans montants",
+    hint: "Liste des dépenses de tous les contrats — poste, quantité, date, réglée ou non — sans aucun chiffre en FCFA. Pour un compte sans Finances (Visiteur) ; avec Finances, la page Dépenses montre déjà tout.",
+    actions: ["view"],
+    actionLabels: { view: "Voir la liste, sans montants" },
+  },
+  {
     key: "camions",
     label: "Camions",
     hint: "Référentiel du parc de camions (immatriculation, transporteur, chauffeur).",
@@ -160,7 +167,7 @@ function full(key: string): Permission[] {
  * depuis l'écran d'administration. ADMIN n'y figure pas : il a tout.
  */
 export const DEFAULT_ROLE_PERMISSIONS: Record<
-  Exclude<"ADMIN" | "BUREAU" | "SAISIE" | "PARC" | "SCIERIE" | "EXPORT", "ADMIN">,
+  Exclude<"ADMIN" | "BUREAU" | "SAISIE" | "PARC" | "SCIERIE" | "EXPORT" | "VISITEUR", "ADMIN">,
   readonly Permission[]
 > = {
   BUREAU: [
@@ -213,6 +220,21 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<
     ...full("empotage"),
     ...mod("compta", "view"),
     ...full("rapport"),
+  ],
+  // Visiteur : regarde tout le parc, ne touche à rien, ne voit aucun prix.
+  // Lecture seule partout ; pas d'export (les classeurs portent l'argent quand
+  // on a Finances, et le visiteur n'emporte rien). Les dépenses lui arrivent
+  // sans montants (`depenses.view`). Ni Finances, ni Comptabilité (comptes des
+  // tiers), ni Ventes (prix de vente à la ligne), ni Rapport.
+  VISITEUR: [
+    ...mod("contracts", "view"),
+    ...mod("reception", "view"),
+    ...mod("etalage", "view"),
+    ...mod("debitage", "view"),
+    ...mod("stock", "view"),
+    ...mod("empotage", "view"),
+    ...mod("camions", "view"),
+    ...mod("depenses", "view"),
   ],
 };
 

@@ -124,7 +124,7 @@ export default function App() {
             {FEATURES.accounting && (
               <Route path="/compta" element={<Guard perm="compta.view"><ComptaPage /></Guard>} />
             )}
-            <Route path="/depenses" element={<Guard perm="finances.view"><DepensesPage /></Guard>} />
+            <Route path="/depenses" element={<Guard any={["finances.view", "depenses.view"]}><DepensesPage /></Guard>} />
             <Route path="/comptes" element={<Guard perm="finances.view"><ComptesPage /></Guard>} />
             {FEATURES.report && (
               <Route path="/rapport" element={<Guard perm="rapport.view"><RapportPage /></Guard>} />

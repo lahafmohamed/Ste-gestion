@@ -22,7 +22,15 @@ export type ContractStatus = z.infer<typeof ContractStatus>;
 
 // ── Auth / utilisateurs ────────────────────────────────────────────────
 
-export const UserRole = z.enum(["ADMIN", "BUREAU", "SAISIE", "PARC", "SCIERIE", "EXPORT"]);
+export const UserRole = z.enum([
+  "ADMIN",
+  "BUREAU",
+  "SAISIE",
+  "PARC",
+  "SCIERIE",
+  "EXPORT",
+  "VISITEUR",
+]);
 export type UserRole = z.infer<typeof UserRole>;
 
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
@@ -32,6 +40,7 @@ export const USER_ROLE_LABELS: Record<UserRole, string> = {
   PARC: "Parc",
   SCIERIE: "Scierie",
   EXPORT: "Export",
+  VISITEUR: "Visiteur",
 };
 
 const emailLike = z
@@ -1048,6 +1057,34 @@ export type ExpenseRowDTO = {
   vouchers: { id: string; number: string }[];
   /** Bonus accordés sur ce poste (déjà comptés dans `amount`) ; vide pour une dépense ajoutée. */
   bonuses: ExpenseBonusDTO[];
+};
+
+// ── Dépenses sans montants (compte Visiteur) ──────────────────────────
+// Permission `depenses.view` sans `finances.view` : la liste des dépenses
+// sans un seul chiffre en FCFA. Construite par liste blanche côté API — ni
+// montant, ni prix, ni bonus, ni note libre (elle peut citer une somme).
+
+export type ExpenseItemStatus = "DUE" | "PARTIAL" | "PAID" | "NONE";
+
+export type ExpenseItemDTO = {
+  /** Même identifiant que la ligne de /expenses. */
+  rowId: string;
+  kind: "computed" | "extra";
+  contractId: string;
+  contractCode: string;
+  contractStatus: "OPEN" | "CLOSED";
+  /** Libellé du poste ou de la dépense ajoutée. */
+  label: string;
+  /** Quantité réalisée d'un poste calculé (m³ ou camions) ; null = forfait ou dépense ajoutée. */
+  quantity: string | null;
+  /** « m³ de quota », « camions »… ; null = forfait ou dépense ajoutée. */
+  unit: string | null;
+  /** Date de la dépense ajoutée ; null pour un poste calculé. */
+  date: string | null;
+  /** Dernier règlement ; null = rien payé. */
+  paidAt: string | null;
+  /** À payer, payée en partie, payée (avance comprise), rien de dû. */
+  status: ExpenseItemStatus;
 };
 
 // ── Bonus sur un poste calculé ────────────────────────────────────────

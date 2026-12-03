@@ -24,6 +24,8 @@ enum UserRole {
   // Saisie générale (tous les postes, jamais l'argent) — ajouté en fin
   // d'enum : ALTER TYPE … ADD VALUE n'insère pas au milieu sans AFTER.
   SAISIE
+  // Visiteur : tout en lecture, jamais un prix ni un montant (2026-12-03).
+  VISITEUR
 }
 
 model User {

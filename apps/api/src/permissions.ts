@@ -37,6 +37,8 @@ const RULES: Rule[] = [
   },
   { method: "GET", pattern: new RegExp(`^/contracts/${ID}/expenses$`), permission: "finances.view" },
   { method: "GET", pattern: /^\/expenses$/, permission: "finances.view" },
+  // Mêmes dépenses sans un chiffre en FCFA (compte Visiteur).
+  { method: "GET", pattern: /^\/expense-items$/, permission: "depenses.view" },
   { method: "GET", pattern: /^\/expense-ledger$/, permission: "finances.view" },
   { method: "GET", pattern: /^\/payment-vouchers$/, permission: "finances.view" },
   { method: "GET", pattern: /^\/parties(\/|$)/, permission: "compta.view" },
@@ -173,7 +175,14 @@ let roleMatrix: RolePermissionsDTO | null = null;
 export async function getRoleMatrix(): Promise<RolePermissionsDTO> {
   if (roleMatrix) return roleMatrix;
   const rows = await prisma.rolePermission.findMany();
-  const m: RolePermissionsDTO = { BUREAU: [], SAISIE: [], PARC: [], SCIERIE: [], EXPORT: [] };
+  const m: RolePermissionsDTO = {
+    BUREAU: [],
+    SAISIE: [],
+    PARC: [],
+    SCIERIE: [],
+    EXPORT: [],
+    VISITEUR: [],
+  };
   for (const r of rows) {
     if (r.role === "ADMIN") continue;
     m[r.role].push(r.permission as Permission);

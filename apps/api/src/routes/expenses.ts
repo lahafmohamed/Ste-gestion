@@ -9,6 +9,8 @@ import {
   type AccountEventDTO,
   type ComputedExpenseDTO,
   type ExpenseBonusDTO,
+  type ExpenseItemDTO,
+  type ExpenseItemStatus,
   type ExpenseRowDTO,
   type PaymentVoucherDTO,
 } from "@ste/shared";
@@ -242,6 +244,13 @@ function qtyDetail(l: ComputedExpenseDTO): string {
   return `${v} ${l.unit}` + (bonus > 0 ? ` · dont bonus ${bonus.toLocaleString("fr-FR")} FCFA` : "");
 }
 
+/** Statut sans montant : à payer, payée en partie, payée (avance comprise), rien de dû. */
+function itemStatus(amount: number, paid: number): ExpenseItemStatus {
+  const due = dueOf(amount, paid);
+  if (paid > 0) return due > 0 ? "PARTIAL" : "PAID";
+  return due > 0 ? "DUE" : "NONE";
+}
+
 export async function expenseRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>("/contracts/:id/expenses", async (req, reply) => {
     const contractId = req.params.id;
@@ -347,6 +356,61 @@ export async function expenseRoutes(app: FastifyInstance) {
           });
         }
         return rows;
+      })
+    );
+    return perContract.flat();
+  });
+
+  // ── Dépenses sans montants (compte Visiteur, `depenses.view`) ──────────
+  // Mêmes lignes que /expenses, construites par liste blanche : poste,
+  // quantité, date, statut. Aucun montant, prix, bonus ni note (texte libre
+  // qui peut citer une somme) ne sort d'ici.
+  app.get("/expense-items", async () => {
+    const contracts = await prisma.contract.findMany({
+      orderBy: { createdAt: "desc" },
+      include: {
+        expenses: {
+          orderBy: [{ expenseDate: "desc" }, { createdAt: "desc" }],
+          include: { payments: { select: { amount: true, paidAt: true } } },
+        },
+      },
+    });
+    const perContract = await Promise.all(
+      contracts.map(async (c) => {
+        const items: ExpenseItemDTO[] = [];
+        const base = { contractId: c.id, contractCode: c.code, contractStatus: c.status };
+        for (const l of await computedLines(c)) {
+          const amount = Number(l.amount);
+          if (amount <= 0 && !l.payment && !l.priced) continue;
+          const paid = l.payment ? Number(l.payment.amount) : 0;
+          items.push({
+            rowId: `c:${c.id}:${l.key}`,
+            kind: "computed",
+            ...base,
+            label: l.label,
+            quantity: l.quantity,
+            unit: l.unit,
+            date: null,
+            paidAt: paid > 0 ? (l.payment?.paidAt ?? null) : null,
+            status: itemStatus(amount, paid),
+          });
+        }
+        for (const e of c.expenses) {
+          const p = sumPayments(e.payments);
+          const paid = p?.amount ?? 0;
+          items.push({
+            rowId: `x:${e.id}`,
+            kind: "extra",
+            ...base,
+            label: e.label,
+            quantity: null,
+            unit: null,
+            date: e.expenseDate.toISOString(),
+            paidAt: paid > 0 ? (p?.paidAt.toISOString() ?? null) : null,
+            status: itemStatus(Number(e.amount), paid),
+          });
+        }
+        return items;
       })
     );
     return perContract.flat();

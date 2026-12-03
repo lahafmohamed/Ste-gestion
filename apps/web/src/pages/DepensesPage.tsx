@@ -22,6 +22,7 @@ import { Td, Th } from "../components/ui/Table";
 import Tabs from "../components/ui/Tabs";
 import { IconCheck, IconPlus } from "../components/icons";
 import { fmtDate, parseAmount } from "../components/ExpenseAccounts";
+import ExpenseItemsView from "../components/ExpenseItemsView";
 import { expensesApi, vouchersApi } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { fmtFcfa, normalizeDecimal, todayISO } from "../lib/format";
@@ -462,7 +463,14 @@ function VoucherList({ contractId, canEdit }: { contractId: string; canEdit: boo
 
 // ── Page ────────────────────────────────────────────────────────────────
 
+// Sans `finances.view` (compte Visiteur, `depenses.view`) : la même liste,
+// servie sans un chiffre en FCFA par /expense-items.
 export default function DepensesPage() {
+  const can = useCan();
+  return can("finances.view") ? <DepensesAvecMontants /> : <ExpenseItemsView />;
+}
+
+function DepensesAvecMontants() {
   const can = useCan();
   const canEdit = can("finances.edit");
   // Liens de la page Comptes : « Voir les bons », « Payer » un contrat.

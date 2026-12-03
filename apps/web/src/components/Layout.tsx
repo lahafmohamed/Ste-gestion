@@ -72,7 +72,14 @@ const NAV: NavItem[] = (
       anyPerm: ["etalage.create", "debitage.create", "empotage.create"],
     },
     // Dépenses de tous les contrats : on règle par lot, d'un seul écran.
-    { to: "/depenses", label: "Dépenses", Icon: IconLedger, end: false, perm: "finances.view" },
+    // `depenses.view` seul (Visiteur) : la même liste, sans montants.
+    {
+      to: "/depenses",
+      label: "Dépenses",
+      Icon: IconLedger,
+      end: false,
+      anyPerm: ["finances.view", "depenses.view"],
+    },
     // Ce qu'on doit à chaque compte (SODEFOR, Ibrahim…), tous contrats.
     { to: "/comptes", label: "Comptes", Icon: IconBalance, end: false, perm: "finances.view" },
     {

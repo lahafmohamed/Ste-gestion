@@ -18,7 +18,7 @@ import { TableWrap } from "../ui/Table";
 import { IconCheck } from "../icons";
 
 type EditableRole = Exclude<UserRole, "ADMIN">;
-const ROLES: EditableRole[] = ["BUREAU", "SAISIE", "PARC", "SCIERIE", "EXPORT"];
+const ROLES: EditableRole[] = ["BUREAU", "SAISIE", "PARC", "SCIERIE", "EXPORT", "VISITEUR"];
 
 // Petites commandes de colonne (Tout / Rien / Défaut) : trois par rôle dans
 // l'en-tête, un Button xs les rendrait trop larges pour cinq colonnes.
