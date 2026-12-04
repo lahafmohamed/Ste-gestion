@@ -73,12 +73,48 @@ export function OfflineBanner() {
   return null;
 }
 
+/**
+ * Active la nouvelle version puis recharge, quel que soit l'état de la page.
+ *
+ * `updateServiceWorker()` du plugin ne suffit pas : il n'envoie SKIP_WAITING
+ * qu'à un service worker en attente, et ne recharge que sur `controllerchange`
+ * d'une page déjà contrôlée. Après Ctrl+F5 / Ctrl+Maj+R (courant sur PC), la
+ * page n'est pas contrôlée : la nouvelle version s'active sans attendre, le
+ * bandeau s'affiche quand même, et le clic ne faisait plus rien.
+ */
+async function reloadOnNewVersion() {
+  let reloading = false;
+  const reload = () => {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  };
+  const reg = await navigator.serviceWorker?.getRegistration().catch(() => undefined);
+  const waiting = reg?.waiting;
+  // Rien en attente : la nouvelle version est déjà active (page non
+  // contrôlée, ou un autre onglet l'a activée) — un rechargement la charge.
+  if (!waiting) {
+    reload();
+    return;
+  }
+  // Page contrôlée : le changement de contrôleur arrive dès l'activation.
+  navigator.serviceWorker.addEventListener("controllerchange", reload, { once: true });
+  // Page non contrôlée : pas de controllerchange, on attend l'état activé.
+  waiting.addEventListener("statechange", () => {
+    if (waiting.state === "activated") reload();
+  });
+  // Filet : l'ancien service worker peut finir des requêtes avant de céder.
+  window.setTimeout(reload, 10_000);
+  waiting.postMessage({ type: "SKIP_WAITING" });
+}
+
 /** Nouvelle version installée : rechargement proposé, jamais imposé. */
 export function UpdateBanner() {
   const {
     needRefresh: [needRefresh, setNeedRefresh],
-    updateServiceWorker,
   } = useRegisterSW();
+  // Le clic doit se voir même si l'activation traîne quelques secondes.
+  const [reloading, setReloading] = useState(false);
 
   if (!needRefresh) return null;
   return (
@@ -93,10 +129,18 @@ export function UpdateBanner() {
       {/* Le moment du rechargement reste au pointeur : jamais en plein relevé
           sans qu'il l'ait choisi. */}
       <span className="flex items-center gap-2">
-        <Button variant="primary" size="xs" onClick={() => void updateServiceWorker(true)}>
-          Recharger
+        <Button
+          variant="primary"
+          size="xs"
+          disabled={reloading}
+          onClick={() => {
+            setReloading(true);
+            void reloadOnNewVersion();
+          }}
+        >
+          {reloading ? "Rechargement…" : "Recharger"}
         </Button>
-        <Button size="xs" onClick={() => setNeedRefresh(false)}>
+        <Button size="xs" disabled={reloading} onClick={() => setNeedRefresh(false)}>
           Plus tard
         </Button>
       </span>
