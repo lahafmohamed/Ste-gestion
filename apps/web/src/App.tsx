@@ -18,6 +18,7 @@ import CamionsPage from "./pages/CamionsPage";
 import EtalagePage from "./pages/EtalagePage";
 import DebitagePage from "./pages/DebitagePage";
 import StockPage from "./pages/StockPage";
+import FingerJointPage from "./pages/FingerJointPage";
 import VentesPage from "./pages/VentesPage";
 import EmpotagePage from "./pages/EmpotagePage";
 import ComptaPage from "./pages/ComptaPage";
@@ -117,6 +118,7 @@ export default function App() {
             <Route path="/etalage" element={<Guard perm="etalage.view"><EtalagePage /></Guard>} />
             <Route path="/debitage" element={<Guard perm="debitage.view"><DebitagePage /></Guard>} />
             <Route path="/stock" element={<Guard perm="stock.view"><StockPage /></Guard>} />
+            <Route path="/finger-joint" element={<Guard perm="fingerjoint.view"><FingerJointPage /></Guard>} />
             {FEATURES.sales && (
               <Route path="/ventes" element={<Guard perm="ventes.view"><VentesPage /></Guard>} />
             )}

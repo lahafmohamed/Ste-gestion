@@ -96,6 +96,14 @@ export const IconBox = (p: IconProps) => (
   </Base>
 );
 
+// Panneau abouté : deux lames assemblées par la denture en zigzag du finger joint.
+export const IconFingerJoint = (p: IconProps) => (
+  <Base {...p}>
+    <rect x="3" y="6" width="18" height="12" rx="1.5" />
+    <path d="M13 6l-2 2 2 2-2 2 2 2-2 2 2 2" />
+  </Base>
+);
+
 export const IconSales = (p: IconProps) => (
   <Base {...p}>
     <path d="M20 12V7a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8" />

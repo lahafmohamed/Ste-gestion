@@ -46,6 +46,7 @@ model User {
   paymentVouchers PaymentVoucher[]
   expenseBonuses  ExpenseBonus[]
   stockMovements  StockMovement[]
+  fingerJointMovements FingerJointMovement[]
 
   @@map("user")
 }
@@ -673,6 +674,51 @@ model StockMovementLine {
   volumeM3  Decimal   @map("volume_m3") @db.Decimal(12, 6)
 
   @@map("stock_movement_line")
+}
+
+// ── Finger joint : panneaux aboutés ───────────────────────────────────
+// Stock à part des avivés, compté en panneaux par épaisseur (classeur
+// « Finger joint production » du client). Un panneau produit est à poncer,
+// puis poncé ; une sortie part toujours du poncé. L'inventaire est une remise
+// à zéro de fin de journée. Calcul : fingerJointLedger (packages/shared).
+
+enum FingerJointKind {
+  INVENTAIRE
+  PRODUCTION
+  SORTIE
+}
+
+model FingerJointMovement {
+  id         String          @id @default(cuid())
+  kind       FingerJointKind
+  movedAt    DateTime        @map("moved_at")
+  reference  String? // client, bon de sortie…
+  note       String?
+  sourceFile String?         @map("source_file") // classeur repris (historique)
+  userId     String?         @map("user_id")
+  user       User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt  DateTime        @default(now()) @map("created_at")
+
+  lines FingerJointLine[]
+
+  @@index([movedAt])
+  @@index([sourceFile])
+  @@map("finger_joint_movement")
+}
+
+// Une ligne par épaisseur. PRODUCTION : count produits, sanded poncés ce
+// jour ; SORTIE : count sortis (sanded = 0) ; INVENTAIRE : count comptés,
+// sanded dont poncés.
+model FingerJointLine {
+  id          String              @id @default(cuid())
+  movementId  String              @map("movement_id")
+  movement    FingerJointMovement @relation(fields: [movementId], references: [id], onDelete: Cascade)
+  thicknessMm Int                 @map("thickness_mm")
+  count       Int
+  sanded      Int                 @default(0)
+
+  @@unique([movementId, thicknessMm])
+  @@map("finger_joint_line")
 }
 
 // Historique des imports Excel réussis : qui a déposé quel classeur, quand, et

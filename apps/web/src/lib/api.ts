@@ -23,6 +23,9 @@ import type {
   PaymentVoucherDTO,
   ContractUpdateInput,
   DailyReportDTO,
+  FingerJointMonthDTO,
+  FingerJointMovementCreateInput,
+  FingerJointMovementDTO,
   LoginInput,
   LoginResponse,
   ParcOverviewDTO,
@@ -188,6 +191,17 @@ export const dashboardApi = {
 
 // Stock général : tous contrats confondus. `contractId` ne sert qu'aux vues
 // par contrat (fiche contrat) — la page Stock n'en passe pas.
+// Finger joint : panneaux aboutés, stock à part des avivés.
+export const fingerJointApi = {
+  month: (month?: string) => req<FingerJointMonthDTO>("/finger-joint" + qs({ month })),
+  createMovement: (data: FingerJointMovementCreateInput) =>
+    req<FingerJointMovementDTO>("/finger-joint/movements", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  deleteMovement: (id: string) => req<void>(`/finger-joint/movements/${id}`, { method: "DELETE" }),
+};
+
 export const stockApi = {
   summary: (contractId?: string) => req<StockSummaryDTO>("/stock/summary" + qs({ contractId })),
   sawnInventory: (contractId?: string) =>

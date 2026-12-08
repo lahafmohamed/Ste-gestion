@@ -14,6 +14,7 @@ export * from "./sizes.js";
 export * from "./permissions.js";
 export * from "./imports.js";
 export * from "./stock.js";
+export * from "./fingerjoint.js";
 
 export const APP_NAME = "Ste-gestion";
 

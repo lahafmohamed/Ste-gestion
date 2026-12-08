@@ -98,6 +98,18 @@ const RULES: Rule[] = [
   { method: "DELETE", pattern: new RegExp(`^/stock/movements/${ID}$`), permission: "stock.view" },
   { method: "POST", pattern: /^\/stock\/import\/(preview|apply)$/, permission: "stock.view" },
 
+  // Finger joint (panneaux). Lecture gardée : rien d'autre n'en a besoin.
+  // Journée / sortie (create, delete) ou inventaire (edit) : le type est dans
+  // le corps ou en base, la route vérifie la bonne permission.
+  { method: "GET", pattern: /^\/finger-joint$/, permission: "fingerjoint.view" },
+  { method: "GET", pattern: /^\/finger-joint\/recap\.xlsx$/, permission: "fingerjoint.export" },
+  { method: "POST", pattern: /^\/finger-joint\/movements$/, permission: "fingerjoint.view" },
+  {
+    method: "DELETE",
+    pattern: new RegExp(`^/finger-joint/movements/${ID}$`),
+    permission: "fingerjoint.view",
+  },
+
   // Empotage
   { method: "POST", pattern: /^\/containers$/, permission: "empotage.create" },
   {
