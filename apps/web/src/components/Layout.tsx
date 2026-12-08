@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useId, useRef, useState } from "react";
-import type { ReactNode } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { Link, NavLink, Outlet, matchPath, useLocation } from "react-router-dom";
 import { USER_ROLE_LABELS, type Permission } from "@ste/shared";
 import { clearSession, getUser, useCan, useUser } from "../lib/auth";
 import { FEATURES } from "../lib/features";
@@ -13,6 +13,7 @@ import {
   IconContainer,
   IconContract,
   IconDashboard,
+  IconFingerJoint,
   IconFleet,
   IconImport,
   IconLedger,
@@ -29,8 +30,10 @@ import {
   type IconProps,
 } from "./icons";
 
-// Familles de postes : un filet les sépare dans l'en-tête et le tiroir, pour
-// que onze libellés de même poids ne se lisent plus comme une seule phrase.
+// Familles de postes. Dans le tiroir, un filet les sépare. Dans l'en-tête,
+// Production, Données et Finances se replient en menus (voir HeaderNav) : douze
+// onglets à plat ne tenaient plus sur la tablette (304 px cachés à 1024) ni sur
+// un portable 1280 (« Comptes » coupé), et trois modules en veille peuvent revenir.
 type NavGroup = "pilotage" | "production" | "donnees" | "finances" | "admin";
 
 type NavItem = {
@@ -92,6 +95,15 @@ const NAV: NavItem[] = (
       end: false,
       group: "production",
       perm: "stock.view",
+    },
+    // Atelier de panneaux aboutés : stock à part, à côté du stock d'avivés.
+    {
+      to: "/finger-joint",
+      label: "Finger joint",
+      Icon: IconFingerJoint,
+      end: false,
+      group: "production",
+      perm: "fingerjoint.view",
     },
     {
       to: "/ventes",
@@ -171,7 +183,9 @@ const NAV: NavItem[] = (
 const ADMIN_NAV: NavItem[] = [
   {
     to: "/admin",
-    label: "Admin",
+    // Même mot que dans le menu du compte (l'un disait « Admin », l'autre
+    // « Administration »).
+    label: "Administration",
     Icon: IconUsers,
     end: false,
     group: "admin",
@@ -205,14 +219,58 @@ function Avatar({ name, size = "sm" }: { name: string; size?: "sm" | "md" }) {
   );
 }
 
-// Poste courant : aplat teck-200, nettement plus soutenu que le survol
-// (pierre-100). Avant, accent-100 à 70 % et brand-100 étaient deux beiges
-// presque égaux : on ne trouvait pas le poste courant d'un coup d'œil. Pas de
-// filet : cerclé, l'onglet passait pour un bouton à côté de « + Contrat ».
-// Même graisse dans les deux états : l'onglet ne change pas de largeur, la
-// rangée ne bouge pas. Partagé par l'en-tête et le tiroir.
-const NAV_ACTIVE = "bg-accent-200 text-accent-900";
+// Poste courant dans une LISTE (tiroir, menus de famille, menu du compte) :
+// aplat teck-200, nettement plus soutenu que le survol (pierre-100). Avant,
+// accent-100 à 70 % et brand-100 étaient deux beiges presque égaux : on ne
+// trouvait pas le poste courant d'un coup d'œil.
+const NAV_ACTIVE = "bg-accent-200 text-accent-900 active:bg-accent-300";
 const NAV_ICON = (active: boolean) => (active ? "text-accent-600" : "text-brand-500");
+
+/** Ligne d'une liste de navigation (tiroir, menus de famille) : cible 44 px. */
+const navRowCls = (active: boolean) =>
+  // Anneau de focus intérieur : extérieur, il chevauchait la ligne voisine et
+  // se faisait rogner par le bord du tiroir qui défile.
+  `flex min-h-touch items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-500 ${
+    active ? NAV_ACTIVE : "text-brand-600 hover:bg-brand-100 hover:text-brand-900 active:bg-brand-200"
+  }`;
+
+// Poste courant dans la BARRE (à partir de lg) : un filet teck de 2 px posé
+// sur le bord bas de l'en-tête, plus d'aplat. L'aplat beige ressemblait au
+// survol et à la surface du bouton « + Contrat » voisin : trois formes
+// arrondies pour une destination, un état et une action. Le filet ne
+// ressemble à rien d'autre dans la barre. (Un anneau autour de l'onglet a été
+// essayé : il passait pour un bouton.)
+// La cible couvre toute la hauteur de l'en-tête (56 px, 48 en `short`) pour
+// que le filet tombe sur son bord ; la pastille visible (survol, appui,
+// focus) garde ses 36 px. Même graisse dans tous les états : rien ne change
+// de largeur.
+const BAR_TARGET =
+  "group relative flex h-header shrink-0 items-center outline-none short:h-header-sm";
+// États de la pastille, partagés avec le déclencheur du compte.
+const BAR_PILL_STATES =
+  "rounded-lg motion-safe:transition-[background-color,color,transform] motion-safe:duration-150 motion-safe:ease-out group-active:bg-brand-200 motion-safe:group-active:scale-[0.97] group-focus-visible:outline group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-accent-500";
+const barPillCls = (current: boolean, open = false) =>
+  `flex h-9 items-center gap-1.5 whitespace-nowrap px-2.5 text-sm font-medium ${BAR_PILL_STATES} ${
+    open ? "bg-brand-100" : "group-hover:bg-brand-100"
+  } ${current || open ? "text-brand-900" : "text-brand-600 group-hover:text-brand-900"}`;
+
+/** Filet du poste courant, sur le bord bas de l'en-tête. */
+function CurrentMark() {
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute inset-x-2.5 bottom-0 h-0.5 rounded-t-full bg-accent-500"
+    />
+  );
+}
+
+/** Filet court entre deux familles de la barre. */
+function BarRule({ className = "" }: { className?: string }) {
+  return <span aria-hidden className={`mx-1.5 h-5 w-px shrink-0 bg-brand-200 ${className}`} />;
+}
+
+const isCurrent = (n: Pick<NavItem, "to" | "end">, pathname: string) =>
+  matchPath({ path: n.to, end: n.end }, pathname) !== null;
 
 /** L'entrée ouvre une nouvelle famille — calculé sur la liste DÉJÀ filtrée par
  *  les droits : un rôle sans finances n'a ni filet orphelin ni filet doublé. */
@@ -240,14 +298,7 @@ function NavList({
               to={n.to}
               end={n.end}
               onClick={onNavigate}
-              className={({ isActive }) =>
-                // min-h-touch : cible tactile 44px (le drawer se navigue au pouce).
-                `flex min-h-touch items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500 ${
-                  isActive
-                    ? NAV_ACTIVE
-                    : "text-brand-600 hover:bg-brand-100 hover:text-brand-900 active:bg-brand-200"
-                }`
-              }
+              className={({ isActive }) => navRowCls(isActive)}
             >
               {({ isActive }) => (
                 <>
@@ -284,84 +335,253 @@ function NavList({
   );
 }
 
-// Onglets de navigation principaux — dans l'en-tête, sur la ligne du logo, à
-// partir de lg. En dessous c'est le drawer qui porte la navigation : les neuf
-// postes ne tiennent pas à côté de la marque et des actions sans défiler.
-// Entre lg et `navicons` (1760 px) seuls les libellés s'affichent : des icônes
-// maison seules ne se devinent pas, un mot si. L'icône s'ajoute au libellé
-// quand la place existe (onze onglets avec icônes débordaient à 1536 px).
-// Un filet court sépare les familles (pilotage, chaîne du parc, données,
-// finances) : onze libellés de même poids se lisaient comme une seule phrase.
-// `className` porte le display : deux utilitaires de display dans la même
-// classe ne se départageraient pas de façon fiable.
-// Cible : le lien fait 44px de haut (tablette paysage = lg, pilotée au doigt),
-// la pastille visible garde ses 36px — l'en-tête ne s'alourdit pas.
-// Pas de `title` : le libellé est toujours écrit, l'infobulle le répétait.
-function NavTabs({ nav, className }: { nav: NavItem[]; className: string }) {
-  const ref = useRef<HTMLElement>(null);
+// Lien direct de la barre : Pilotage, chaîne du parc dépliée (2xl), famille
+// réduite à un seul poste par les droits.
+function BarLink({ item }: { item: NavItem }) {
+  return (
+    <NavLink to={item.to} end={item.end} className={BAR_TARGET}>
+      {({ isActive }) => (
+        <>
+          <span className={barPillCls(isActive)}>{item.label}</span>
+          {isActive && <CurrentMark />}
+        </>
+      )}
+    </NavLink>
+  );
+}
+
+// Famille repliée (Production, Données, Finances) : un bouton qui déplie la
+// liste de ses postes. Motif « disclosure » (bouton + aria-expanded, liens
+// ordinaires dans le panneau) et non role="menu" : ce sont des liens de
+// navigation, qui gardent aria-current. Fermée, la famille du poste courant
+// porte le filet teck ; le nom du poste est le titre de la page, juste
+// dessous. L'écrire aussi dans le bouton (« Production › Stock ») élargissait
+// le bouton et poussait de 60 à 100 px les familles suivantes à chaque
+// changement de page.
+function FamilyMenu({
+  label,
+  items,
+  className = "",
+}: {
+  label: string;
+  items: NavItem[];
+  className?: string;
+}) {
   const { pathname } = useLocation();
-  // Rangée qui défile (1024 à ~1280 px) : l'onglet courant, atteint par un
-  // lien de la page ou au rechargement, restait caché sous le fondu de droite
-  // (Comptes à 1024 px). On l'amène juste à l'intérieur du fondu — au
-  // changement de page, et quand la rangée change de largeur : tablette
-  // tournée en paysage (la rangée, masquée sous lg, apparaît alors), fenêtre
-  // rétrécie.
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // Ouverture à la flèche bas : le focus entre dans la liste une fois rendue.
+  const focusOnOpen = useRef(false);
+  const panelId = useId();
+  const current = items.find((n) => isCurrent(n, pathname));
+
+  const panelLinks = () => [...(panelRef.current?.querySelectorAll<HTMLAnchorElement>("a") ?? [])];
+  const focusCurrentLink = () => {
+    const links = panelLinks();
+    (links.find((a) => a.getAttribute("aria-current") === "page") ?? links[0])?.focus();
+  };
+
+  // Changement de page (lien du panneau, retour arrière) : on referme.
+  useEffect(() => setOpen(false), [pathname]);
+
   useEffect(() => {
-    const row = ref.current;
-    if (!row) return;
-    const reveal = () => {
-      const tab = row.querySelector<HTMLElement>('[aria-current="page"]');
-      if (!tab || row.scrollWidth <= row.clientWidth) return;
-      const fade = parseFloat(getComputedStyle(row).scrollPaddingInlineStart) || 0;
-      const r = row.getBoundingClientRect();
-      const t = tab.getBoundingClientRect();
-      if (t.left < r.left + fade) row.scrollLeft -= r.left + fade - t.left;
-      else if (t.right > r.right - fade) row.scrollLeft += t.right - (r.right - fade);
+    if (!open) return;
+    if (focusOnOpen.current) {
+      focusOnOpen.current = false;
+      focusCurrentLink();
+    }
+    // Échap referme et rend le focus au bouton. Un clic ou un toucher hors de
+    // la famille referme : ouvrir une autre famille ferme donc celle-ci.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      triggerRef.current?.focus();
     };
-    reveal();
-    const observer = new ResizeObserver(reveal);
-    observer.observe(row);
-    return () => observer.disconnect();
-  }, [pathname]);
+    const onDown = (e: PointerEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    // Fenêtre élargie au-delà de 2xl : le bouton de Production disparaît
+    // (chaîne dépliée), son panneau ne doit pas rester ouvert en coulisse.
+    const onResize = () => {
+      if (!triggerRef.current?.getClientRects().length) setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onDown);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [open]);
+
+  // Flèches : bas depuis le bouton entre dans la liste (l'ouvre au besoin) ;
+  // haut, bas, début, fin y circulent. Tab reste le parcours normal.
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    if (e.target === triggerRef.current) {
+      if (e.key !== "ArrowDown") return;
+      e.preventDefault();
+      if (open) focusCurrentLink();
+      else {
+        focusOnOpen.current = true;
+        setOpen(true);
+      }
+      return;
+    }
+    const links = panelLinks();
+    const i = links.indexOf(document.activeElement as HTMLAnchorElement);
+    if (i < 0) return;
+    e.preventDefault();
+    const next =
+      e.key === "Home"
+        ? 0
+        : e.key === "End"
+          ? links.length - 1
+          : (i + (e.key === "ArrowDown" ? 1 : -1) + links.length) % links.length;
+    links[next].focus();
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`relative shrink-0 ${className}`}
+      onKeyDown={onKeyDown}
+      // Le focus part sur un autre élément (Tab après le dernier lien) : on
+      // referme. Sans cible (focus rendu au document), on laisse faire le
+      // clic dehors : au toucher, ce blur précède le clic sur un lien du
+      // panneau, qui disparaîtrait avant d'être suivi.
+      onBlur={(e) => {
+        const to = e.relatedTarget as Node | null;
+        if (open && to && !e.currentTarget.contains(to)) setOpen(false);
+      }}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        className={BAR_TARGET}
+      >
+        <span className={barPillCls(current !== undefined, open)}>
+          {label}
+          {current && <span className="sr-only">, page actuelle : {current.label}</span>}
+          <IconChevronDown
+            width={16}
+            height={16}
+            strokeWidth={2}
+            className={`-mr-0.5 shrink-0 text-brand-500 motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out ${
+              open ? "-rotate-180" : ""
+            }`}
+          />
+        </span>
+        {current && <CurrentMark />}
+      </button>
+
+      {open && (
+        <div
+          ref={panelRef}
+          id={panelId}
+          // Hauteur plafonnée : sur un écran bas, la liste défile au lieu de
+          // passer sous le bord de la fenêtre.
+          className="scrollbar-thin absolute left-0 top-full z-overlay mt-1 flex max-h-[calc(100dvh-4.5rem)] w-56 origin-top-left flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-2xl bg-white p-2 shadow-popover motion-safe:animate-pop-in"
+        >
+          {items.map((n) => (
+            <NavLink
+              key={n.to}
+              to={n.to}
+              end={n.end}
+              // Le panneau se ferme ; le focus revient au bouton au lieu de
+              // tomber au début du document.
+              onClick={() => {
+                setOpen(false);
+                triggerRef.current?.focus({ preventScroll: true });
+              }}
+              className={({ isActive }) => navRowCls(isActive)}
+            >
+              {({ isActive }) => (
+                <>
+                  <n.Icon width={20} height={20} className={`shrink-0 ${NAV_ICON(isActive)}`} />
+                  {n.label}
+                </>
+              )}
+            </NavLink>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Familles repliables de la barre, dans l'ordre de l'en-tête.
+const BAR_FAMILIES: { group: NavGroup; label: string }[] = [
+  { group: "production", label: "Production" },
+  { group: "donnees", label: "Données" },
+  { group: "finances", label: "Finances" },
+];
+
+// Navigation de l'en-tête, à partir de lg (en dessous, le tiroir la porte).
+// Pilotage reste en liens directs ; Production, Données et Finances se
+// replient en menus. À 1024 (tablette du parc, au doigt) la barre tient en
+// cinq repères, sans rangée qui défile ni onglet caché, et garde de la marge
+// pour les trois modules en veille. À partir de 2xl (1536 : portable 1920 à
+// 125 %), la chaîne du parc se déplie en liens directs, un geste de moins
+// sur les trajets Réception → Empotage. Données et Finances restent repliées :
+// quinze liens à plat ne tiennent qu'au-delà de ~1700 px. Une famille réduite
+// à un seul poste par les droits devient un lien simple, pas un menu d'une
+// ligne. Les filets séparent les familles présentes.
+// Plus d'icônes dans la barre : elles vivent dans les menus et le tiroir.
+function HeaderNav({ nav }: { nav: NavItem[] }) {
+  const pilotage = nav.filter((n) => n.group === "pilotage");
+  const families = BAR_FAMILIES.map((f) => ({
+    ...f,
+    items: nav.filter((n) => n.group === f.group),
+  })).filter((f) => f.items.length > 0);
 
   return (
     <nav
-      ref={ref}
-      // scroll-fade-x : quand la rangée déborde (petit portable, modules en
-      // plus), le bord s'estompe du côté où il reste des onglets au lieu de
-      // couper un libellé net. Même repère que les Tabs des fiches.
-      className={`scrollbar-none scroll-fade-x items-center gap-0.5 overflow-x-auto ${className}`}
       aria-label="Navigation principale"
+      className="ml-3 hidden min-w-0 flex-1 items-center gap-0.5 lg:flex"
     >
-      {nav.map((n, i) => (
-        <Fragment key={n.to}>
-          {opensGroup(nav, i) && (
-            <span aria-hidden className="mx-1.5 h-5 w-px shrink-0 bg-brand-200" />
-          )}
-          <NavLink
-            to={n.to}
-            end={n.end}
-            className="group flex h-11 shrink-0 items-center rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-500"
-          >
-            {({ isActive }) => (
-              <span
-                className={`flex h-9 items-center gap-2 whitespace-nowrap rounded-lg px-2 text-sm font-medium transition-colors duration-150 2xl:px-2.5 ${
-                  isActive
-                    ? NAV_ACTIVE
-                    : "text-brand-600 group-hover:bg-brand-100 group-hover:text-brand-900 group-active:bg-brand-200"
-                }`}
-              >
-                <n.Icon
-                  width={20}
-                  height={20}
-                  className={`hidden shrink-0 navicons:block ${NAV_ICON(isActive)}`}
-                />
-                {n.label}
-              </span>
-            )}
-          </NavLink>
-        </Fragment>
+      {pilotage.map((n) => (
+        <BarLink key={n.to} item={n} />
       ))}
+      {pilotage.length > 0 && families.length > 0 && <BarRule />}
+      {families.map((f, i) => {
+        const prev = families[i - 1];
+        // Filet entre deux familles, sauf entre deux menus : leurs chevrons
+        // les séparent déjà. La chaîne du parc n'est un menu que sous 2xl.
+        // Deux familles aplaties (Visiteur : Camions, Dépenses) se lisaient
+        // sinon comme un seul groupe.
+        const rule = !prev ? null : prev.items.length > 1 && f.items.length > 1 ? (
+          prev.group === "production" && <BarRule className="hidden 2xl:block" />
+        ) : (
+          <BarRule />
+        );
+        let body: ReactNode;
+        if (f.items.length === 1) body = <BarLink item={f.items[0]} />;
+        else if (f.group !== "production") body = <FamilyMenu label={f.label} items={f.items} />;
+        else
+          body = (
+            <>
+              <FamilyMenu label={f.label} items={f.items} className="2xl:hidden" />
+              <div className="hidden items-center gap-0.5 2xl:flex">
+                {f.items.map((n) => (
+                  <BarLink key={n.to} item={n} />
+                ))}
+              </div>
+            </>
+          );
+        return (
+          <Fragment key={f.group}>
+            {rule}
+            {body}
+          </Fragment>
+        );
+      })}
     </nav>
   );
 }
@@ -373,7 +593,13 @@ function NavTabs({ nav, className }: { nav: NavItem[]; className: string }) {
 // une ligne du tiroir), le menu le répétait à toutes les largeurs.
 function ActionsMenu({ user }: { user: ReturnType<typeof getUser> }) {
   const can = useCan();
+  // Sur /admin, aucun poste de la barre n'est courant : le filet passe sous
+  // le compte, qui mène à l'administration.
+  const { pathname } = useLocation();
+  const onAdmin = matchPath("/admin/*", pathname) !== null;
   const [open, setOpen] = useState(false);
+  // Changement de page (Administration, retour arrière) : on referme.
+  useEffect(() => setOpen(false), [pathname]);
   const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
@@ -398,42 +624,64 @@ function ActionsMenu({ user }: { user: ReturnType<typeof getUser> }) {
     };
   }, [open]);
 
-  const itemCls =
-    "flex min-h-touch w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium text-brand-700 transition-colors hover:bg-brand-100 hover:text-brand-900 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-500 active:bg-brand-200";
+  const itemBase =
+    "flex min-h-touch w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-500";
+  const itemRest = "text-brand-700 hover:bg-brand-100 hover:text-brand-900 active:bg-brand-200";
 
   return (
-    <div ref={wrapRef} className="relative shrink-0">
+    // Pleine hauteur d'en-tête : le filet de /admin tombe sur son bord bas, et
+    // le menu s'ouvre à la même hauteur que ceux des familles.
+    <div
+      ref={wrapRef}
+      className="relative shrink-0"
+      // Le focus part ailleurs (Maj+Tab vers une famille) : on referme, sinon
+      // deux panneaux restaient ouverts au clavier.
+      onBlur={(e) => {
+        const to = e.relatedTarget as Node | null;
+        if (open && to && !e.currentTarget.contains(to)) setOpen(false);
+      }}
+    >
+      {/* Même construction que les familles : cible pleine hauteur (le filet
+          de /admin tombe sur le bord bas, le menu s'ouvre à leur hauteur),
+          pastille de 36 px pour le survol, l'appui et le focus. */}
       <button
         ref={triggerRef}
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        // Le nom disparaît sous md : le libellé accessible doit rester, lui.
-        aria-label={user ? `Menu de ${user.name}` : "Menu"}
-        className={`flex min-h-touch items-center gap-2 rounded-lg py-1 pl-1 pr-1.5 text-sm font-medium text-brand-700 transition-colors hover:bg-brand-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500 active:bg-brand-200 ${
-          open ? "bg-brand-100" : ""
+        // Le nom disparaît sous 2xl : le libellé accessible doit rester, lui.
+        aria-label={`${user ? `Menu de ${user.name}` : "Menu"}${
+          onAdmin ? ", page actuelle : Administration" : ""
         }`}
+        className={BAR_TARGET}
       >
-        {user ? <Avatar name={user.name} /> : null}
-        {/* Le nom réapparaît à partir de 2xl : entre lg et 2xl, ces 110px
-            manquent à la rangée d'onglets (petit portable 1366px). Il reste
-            dans l'en-tête du menu déroulé et dans le libellé accessible. */}
-        <span className="hidden max-w-[8rem] truncate 2xl:inline">{user?.name ?? "Compte"}</span>
-        <IconChevronDown
-          width={16}
-          height={16}
-          strokeWidth={2}
-          className={`shrink-0 text-brand-500 transition-transform duration-150 ease-out ${
-            open ? "-rotate-180" : ""
+        <span
+          className={`flex h-9 items-center gap-2 pl-1 pr-1.5 text-sm font-medium text-brand-700 ${BAR_PILL_STATES} ${
+            open ? "bg-brand-100" : "group-hover:bg-brand-100"
           }`}
-        />
+        >
+          {user ? <Avatar name={user.name} /> : null}
+          {/* Le nom réapparaît à partir de 2xl, où la place existe même avec
+              la chaîne du parc dépliée. Il reste dans l'en-tête du menu
+              déroulé et dans le libellé accessible. */}
+          <span className="hidden max-w-[8rem] truncate 2xl:inline">{user?.name ?? "Compte"}</span>
+          <IconChevronDown
+            width={16}
+            height={16}
+            strokeWidth={2}
+            className={`shrink-0 text-brand-500 motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out ${
+              open ? "-rotate-180" : ""
+            }`}
+          />
+        </span>
+        {onAdmin && <CurrentMark />}
       </button>
 
       {open && (
         <div
           id={menuId}
-          className="absolute right-0 top-full z-overlay mt-2 w-60 origin-top-right rounded-2xl bg-white p-2 shadow-popover motion-safe:animate-pop-in"
+          className="absolute right-0 top-full z-overlay mt-1 w-60 origin-top-right rounded-2xl bg-white p-2 shadow-popover motion-safe:animate-pop-in"
         >
           {user && (
             <div className="mb-1 flex items-center gap-3 border-b border-brand-100 px-2 pb-3 pt-1.5">
@@ -447,13 +695,24 @@ function ActionsMenu({ user }: { user: ReturnType<typeof getUser> }) {
             </div>
           )}
           {can("users.manage") && (
-            <Link to="/admin" onClick={() => setOpen(false)} className={itemCls}>
-              <IconUsers width={18} height={18} className="text-brand-500" />
-              Administration
-            </Link>
+            <NavLink
+              to="/admin"
+              onClick={() => {
+                setOpen(false);
+                triggerRef.current?.focus({ preventScroll: true });
+              }}
+              className={({ isActive }) => `${itemBase} ${isActive ? NAV_ACTIVE : itemRest}`}
+            >
+              {({ isActive }) => (
+                <>
+                  <IconUsers width={18} height={18} className={NAV_ICON(isActive)} />
+                  Administration
+                </>
+              )}
+            </NavLink>
           )}
           {user && (
-            <button type="button" onClick={logout} className={itemCls}>
+            <button type="button" onClick={logout} className={`${itemBase} ${itemRest}`}>
               <IconLogout width={18} height={18} className="text-brand-500" />
               Déconnexion
             </button>
@@ -469,14 +728,14 @@ export default function Layout() {
   const can = useCan();
   const visible = (n: NavItem) =>
     (!n.perm || can(n.perm)) && (!n.anyPerm || n.anyPerm.some((p) => can(p)));
-  // Onglets de l'en-tête : les postes seulement — l'administration vit dans le
-  // menu du compte (dix onglets ne tiennent plus sur la ligne du logo). Le
-  // tiroir mobile, vertical, garde tout.
+  // Barre de l'en-tête : les postes seulement, l'administration vit dans le
+  // menu du compte. Le tiroir mobile, vertical, garde tout.
   const tabs = NAV.filter(visible);
   const nav = [...NAV, ...ADMIN_NAV].filter(visible);
   const canCreateContract = can("contracts.create");
   const [menuOpen, setMenuOpen] = useState(false);
   const burgerRef = useRef<HTMLButtonElement>(null);
+  const logoRef = useRef<HTMLAnchorElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
@@ -519,7 +778,10 @@ export default function Layout() {
       window.removeEventListener("keydown", onKey);
       // Lever l'inertie AVANT de rendre le focus : un élément inerte le refuse.
       for (const el of behind) if (el) el.inert = false;
-      burger?.focus({ preventScroll: true });
+      // Tablette tournée en paysage : le hamburger est masqué à partir de lg,
+      // le focus va au logo plutôt que de retomber au début du document.
+      if (burger?.getClientRects().length) burger.focus({ preventScroll: true });
+      else logoRef.current?.focus({ preventScroll: true });
     };
   }, [menuOpen]);
   return (
@@ -554,17 +816,17 @@ export default function Layout() {
           {/* Marque compacte : le logo complet (filets + tagline) est illisible
               à 32px. Sans mot-repère à côté — la largeur qu'il prenait revient
               à la navigation, et le logo dit déjà STE. */}
+          {/* min-h-touch : 44 px de cible (le lien faisait 32 px de haut). */}
           <Link
+            ref={logoRef}
             to="/"
-            className="flex items-center rounded-lg px-1 py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500"
+            className="flex min-h-touch items-center rounded-lg px-1 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500 active:bg-brand-200"
           >
             <img src="/logo-ste-mark.png" alt="STE — Sustainable Teck Exports" className="h-6 w-auto" />
           </Link>
         </div>
 
-        {/* flex-1 + min-w-0 : la nav prend la place restante et défile (barre
-            masquée) plutôt que de pousser les actions hors de l'écran. */}
-        <NavTabs nav={tabs} className="ml-3 hidden min-w-0 flex-1 lg:flex" />
+        <HeaderNav nav={tabs} />
 
         {/* ml-auto sous lg : sans la nav pour occuper le milieu, les actions
             doivent être poussées à droite elles-mêmes. */}

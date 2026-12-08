@@ -19,11 +19,6 @@ export default {
         // nommé : une variante min-[…] arbitraire se trie mal à côté d'un
         // écran « raw » (short) et perd contre md:.
         dash: "1360px",
-        // Icônes des onglets de l'en-tête : onze onglets avec icônes ne
-        // tiennent qu'à partir de ~1650 px (mesuré : débordement à 1536).
-        // Les filets entre familles ajoutent ~40 px : à 1720 il ne restait
-        // que 11 px (mesuré 2026-12-03), d'où 1760.
-        navicons: "1760px",
       },
       fontFamily: {
         // Inter (variable, auto-hébergée via @fontsource — l'app tourne hors

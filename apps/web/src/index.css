@@ -142,7 +142,7 @@
     background-attachment: local, local, scroll, scroll;
   }
 
-  /* Rangées d'onglets à barre masquée (en-tête, fiches) : les onglets coupés
+  /* Rangées d'onglets à barre masquée (fiches) : les onglets coupés
      au bord s'estompent, seulement du côté où il en reste. Masque piloté par
      le défilement de la rangée elle-même (scroll-driven animation) — sans
      écouteur JS. Les bandes partent de la padding-box : le filet bas d'une
