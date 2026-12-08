@@ -82,10 +82,3 @@ export function todayISO(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-
-/** % utilisé du quota, borné [0,100+], -1 si quota 0. */
-export function usedPct(used: string | number, quota: string | number): number {
-  const q = Number(quota);
-  if (q <= 0) return -1;
-  return (Number(used) / q) * 100;
-}

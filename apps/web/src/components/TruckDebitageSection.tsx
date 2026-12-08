@@ -10,7 +10,7 @@ import { EmptyState, Notice, QueryError } from "./ui/Feedback";
 import { SkeletonLine } from "./ui/Skeleton";
 import { IconChevronRight } from "./icons";
 
-// Miroir de la feuille « DEBITE TECK DU … » (docs/pdf5) : elle est tenue PAR
+// Miroir de la feuille « DEBITE TECK DU … » (docs/sources/pdf5.md) : elle est tenue PAR
 // CAMION et porte, à côté du tableau de stock, un encadré B/L · cubage brousse ·
 // cubage parc · débité · rend parc. Dans l'app la session de débitage est
 // l'unité de saisie (elle peut couvrir plusieurs camions) — cet écran recompose

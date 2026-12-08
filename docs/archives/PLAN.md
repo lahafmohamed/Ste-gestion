@@ -127,7 +127,7 @@ Achat contrat SODEFOR
 
 ## 3. ⚠️ Bloquants — données à extraire des `.xlsx` (Phase 0)
 
-Formules de calcul confirmées → voir **[FORMULAS.md](../FORMULAS.md)** (source de vérité, lues dans les cellules Excel, vérifiées au chiffre près).
+Formules de calcul confirmées → voir **[FORMULAS.md](../../FORMULAS.md)** (source de vérité, lues dans les cellules Excel, vérifiées au chiffre près).
 
 | # | Sujet | Statut | Source |
 |---|-------|--------|--------|
@@ -143,7 +143,7 @@ Formules de calcul confirmées → voir **[FORMULAS.md](../FORMULAS.md)** (sourc
 | F9 | Selling 570 / taux USD-CFA 575 (achat/vente) | ✅ **résolu** | dashboard A3-2026-029 |
 | F10 | Ibrahim = cubage (24 000/m³), compte « 067 » | ✅ **résolu** | dashboard A3-2026-029 |
 
-> Blocs vus (dashboard A3-2026-029) → voir **[FORMULAS.md](../FORMULAS.md)**. Reste flou : **formule du profit attendu** (cellule en erreur), unités SODEFOR/company/export.
+> Blocs vus (dashboard A3-2026-029) → voir **[FORMULAS.md](../../FORMULAS.md)**. Reste flou : **formule du profit attendu** (cellule en erreur), unités SODEFOR/company/export.
 
 ### Points clés confirmés par les Excel
 

@@ -1,6 +1,6 @@
 # STEMPLAN — Audit complet & plan de la vision STE
 
-> Date : 2026-07-17 · Remplace la lecture de [PLAN.md](docs/PLAN.md) / [REFONTE.md](docs/REFONTE.md) comme feuille de route active.
+> Date : 2026-07-17 · Remplace la lecture de [PLAN.md](PLAN.md) / [REFONTE.md](REFONTE.md) comme feuille de route active.
 > Sources : audit du code (apps/api, apps/web, packages/shared), analyse des 4 `.xlsx`, des dumps PDF (pdf1–pdf7), du bordereau SODEFOR scanné (pdf2.pdf) et de `rapportactivité.txt`.
 
 ---
@@ -148,7 +148,7 @@ Les valeurs (brousse, parc, débité) sont **recopiées à la main entre classeu
 
 ## 5. Décisions à trancher (bloquantes pour les phases 1–2)
 
-1. ~~**Quota consommé = quel cubage ?**~~ ✅ **TRANCHÉ 2026-07-17 : BROUSSE** (mesuré bille par bille, sortie forêt = ce que SODEFOR décompte). Le girth ne sert plus qu'au rendement. `quotaUsedPct = Σ brousse ÷ quota` (brousse = étalage FIELD > packing list > déclaré). Voir [FORMULAS.md](FORMULAS.md).
+1. ~~**Quota consommé = quel cubage ?**~~ ✅ **TRANCHÉ 2026-07-17 : BROUSSE** (mesuré bille par bille, sortie forêt = ce que SODEFOR décompte). Le girth ne sert plus qu'au rendement. `quotaUsedPct = Σ brousse ÷ quota` (brousse = étalage FIELD > packing list > déclaré). Voir [FORMULAS.md](../../FORMULAS.md).
 2. **Unité affichée du cubage diamètre** (§3.4) : pouces ou cm ? Le calcul ne change pas, l'étiquette si.
 3. **Packing list grumes** : saisir les 58 lignes du bordereau (Ø gros/petit/moyen bout) dans l'app, ou seulement le total brousse + photo/scan du document ? (Proposition : total + nb billes obligatoires, détail lignes optionnel, upload scan plus tard.)
 4. **Header** : bouton Contrat unique (vision) en plus ou à la place de la sidebar ? Proposition : header permanent avec logo STE + bouton Contrats + sélecteur de contrat actif ; la sidebar reste pour les étapes métier.
@@ -226,4 +226,4 @@ Les valeurs (brousse, parc, débité) sont **recopiées à la main entre classeu
 
 - **Pas de réécriture** : le socle (modèle Prisma, summary dérivé, formules validées au chiffre) est bon et vérifié E2E. On construit dessus.
 - Pas de photos/storage R2, pas de PWA offline, pas de multi-essences : reportés (cf. questions ouvertes PLAN.md §12) tant que le flux de base n'est pas utilisé en réel.
-- Les formules F1–F11 restent celles de [FORMULAS.md](FORMULAS.md) (source de vérité), seule l'étiquette d'unité F1 est à clarifier.
+- Les formules F1–F11 restent celles de [FORMULAS.md](../../FORMULAS.md) (source de vérité), seule l'étiquette d'unité F1 est à clarifier.

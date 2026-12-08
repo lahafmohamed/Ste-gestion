@@ -28,8 +28,6 @@ import { inputQuietCls } from "./ui/Input";
 import { useOnline } from "../lib/online";
 import { IconCheck, IconPlus, IconX } from "./icons";
 
-export { clearTallyDraft } from "../lib/tallyDraft";
-
 // aName/bName : les mesures en toutes lettres pour les messages (« L (m) et
 // Ø (cm) obligatoires » entre parenthèses se lisait mal). twice : l'accord
 // change avec la pièce — un billon est « compté », une bille « comptée ».

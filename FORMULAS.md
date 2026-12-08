@@ -2,6 +2,8 @@
 
 > Extraites des cellules Excel (formules réelles, pas valeurs). Vérifiées au chiffre près.
 > **Tous calculs critiques = backend.** Le front ne fait que prévisualiser.
+> Classeurs cités : exemplaires dans [apps/web/public/gabarits/](apps/web/public/gabarits/)
+> (téléchargeables depuis la page Import).
 
 ---
 

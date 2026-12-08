@@ -1,5 +1,6 @@
 // Seed de démonstration — données réelles du camion 3201 GS 01 (BL 176530)
-// extraites des classeurs Excel (voir seed-data.json, généré depuis les .xlsx racine).
+// extraites des classeurs Excel (voir seed-data.json, généré depuis les classeurs
+// datés de apps/web/public/gabarits).
 // Totaux attendus (FORMULAS.md) : dia 27.294 m³ · girth 28.865 m³ · débité 15.926 m³ (1369 pcs)
 // · conteneur 24.517 m³ (1101 pcs) · rendement parc 55.17 %.
 // Réinitialise les données MÉTIER (contrats, camions, sciage, ventes, conteneurs, compta, tiers).

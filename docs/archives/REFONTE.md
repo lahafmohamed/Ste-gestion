@@ -1,7 +1,7 @@
 # REFONTE — De « suivi de contrat » à « gestion de scierie »
 
 > Statut : ✅ **EXÉCUTÉE** (2026-07-13). Migration `refonte_pipeline`. E2E vérifié au chiffre près.
-> Réf : [PLAN.md](PLAN.md), [FORMULAS.md](../FORMULAS.md).
+> Réf : [PLAN.md](PLAN.md), [FORMULAS.md](../../FORMULAS.md).
 > Date plan : 2026-07-12.
 >
 > **E2E validé** : 2 camions + girth → débitage lié camion 1 → summary (entrés 2, scié 1, **stock parc = girth camion 2**) → vente 6x4 (stock baisse, CA = m³×USD×taux) → suggestions dûs (transport 2×475k=950k, cubage girth×24k) → appliquées → **full cost = Σ dûs** → solde/profit. Tout dérivé, rien tapé.

@@ -3,12 +3,15 @@ dist/
 build/
 .env
 .env.local
+.env.*
+!.env.example
 *.log
 .DS_Store
 apps/api/prisma/*.db
 apps/web/dev-dist/
 .vite/
 coverage/
+*.tsbuildinfo
 
 # Dumps de la base VPS — données de production, jamais dans un dépôt public
 backups/
@@ -20,3 +23,6 @@ scripts/pull-db-from-vps.bat
 .agents/
 .claude/skills/
 skills-lock.json
+# Réglages et verrous locaux de Claude Code
+.claude/settings.local.json
+.claude/scheduled_tasks.lock

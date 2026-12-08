@@ -4,17 +4,26 @@ Application complète de gestion de scierie (teck, Côte d'Ivoire) : contrats SO
 réception camions (étalage 3 cubages), débitage, stock dérivé, ventes, empotage
 conteneurs, comptabilité tiers, rapport quotidien, dashboard.
 
-Feuille de route active : **[stemplan.md](stemplan.md)**.
-Formules métier : [FORMULAS.md](FORMULAS.md). Historique & sources : [docs/](docs/) ([PLAN.md](docs/PLAN.md), [REFONTE.md](docs/REFONTE.md), dumps PDF/Excel).
+Formules métier (source de vérité) : [FORMULAS.md](FORMULAS.md).
+Historique : [docs/archives/](docs/archives/) — feuille de route initiale de juillet 2026
+([stemplan.md](docs/archives/stemplan.md)), [PLAN.md](docs/archives/PLAN.md),
+[REFONTE.md](docs/archives/REFONTE.md), plan mobile, audit d'octobre.
+Documents d'origine du client : [docs/sources/](docs/sources/) (dumps PDF, bordereau SODEFOR,
+rapport d'activité, logo). Classeurs Excel de référence : `apps/web/public/gabarits/`.
 
 ## Structure
 
 ```
 apps/
-  web/      Vite + React + TS + Tailwind   (@ste/web,  port 5173)
+  web/      Vite + React + TS + Tailwind   (@ste/web,  port 5273)
   api/      Fastify + Prisma + TS          (@ste/api,  port 3001)
 packages/
   shared/   Types & schémas Zod partagés   (@ste/shared)
+docs/
+  archives/ Plans et audits historiques
+  sources/  Documents d'origine du client
+scripts/    dev.mjs, lanceur de dev appelé par dev.bat
+backups/    Dumps SQL locaux (ignoré par git)
 ```
 
 ## Prérequis
@@ -29,7 +38,7 @@ packages/
 pnpm install
 cp apps/api/.env.example apps/api/.env   # ajuster DATABASE_URL + ADMIN_PASSWORD + JWT_SECRET
 pnpm --filter @ste/api prisma:generate
-pnpm --filter @ste/api exec prisma migrate deploy   # applique les 11 migrations
+pnpm --filter @ste/api exec prisma migrate deploy   # applique toutes les migrations
 ```
 
 ## Données de démonstration (seed)
@@ -97,4 +106,4 @@ pnpm test:e2e    # smoke /summary contre l'API démarrée + seedée (chiffres Ex
 - Base de données : Prisma + PostgreSQL — 17 tables (contrats, camions, packing list
   grumes, étalages, grumes, sciage, avivés, ventes, conteneurs + camions liés, tiers,
   compta, utilisateurs).
-- Conventions : UI en français, code/DB en anglais (voir PLAN.md §2).
+- Conventions : UI en français, code/DB en anglais (voir [docs/archives/PLAN.md](docs/archives/PLAN.md) §2).
