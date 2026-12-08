@@ -1,4 +1,5 @@
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CONTAINER_STATUS_LABELS,
@@ -61,6 +62,79 @@ const STATUS_TONE: Record<ContainerStatus, BadgeTone> = {
 };
 
 const STATUSES: ContainerStatus[] = ["PLANNED", "LOADING", "LOADED", "SHIPPED"];
+
+// ── Période d'empotage ──
+// Date d'un conteneur : son chargement, à défaut sa création — la même que le
+// grand livre du stock et l'export Excel. Lue en UTC : les dates importées sont
+// à minuit UTC, et Abidjan vit en UTC.
+function containerDate(c: ContainerDTO): string {
+  return c.loadedAt ?? c.createdAt;
+}
+
+/** Mois d'empotage, « 2026-11 ». */
+function monthKey(c: ContainerDTO): string {
+  return containerDate(c).slice(0, 7);
+}
+
+const monthFmt = new Intl.DateTimeFormat("fr-FR", { month: "long", timeZone: "UTC" });
+const monthYearFmt = new Intl.DateTimeFormat("fr-FR", {
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/** « Novembre » ou « Novembre 2026 ». */
+function monthLabel(key: string, withYear = false): string {
+  const s = (withYear ? monthYearFmt : monthFmt).format(new Date(`${key}-01T00:00:00Z`));
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** Effectif par clé, clés décroissantes (le plus récent d'abord). */
+function countBy(list: ContainerDTO[], key: (c: ContainerDTO) => string): [string, number][] {
+  const m = new Map<string, number>();
+  for (const c of list) m.set(key(c), (m.get(key(c)) ?? 0) + 1);
+  return [...m].sort((a, b) => b[0].localeCompare(a[0]));
+}
+
+function totalM3(list: ContainerDTO[]): number {
+  return list.reduce((s, c) => s + containerTotalM3(c), 0);
+}
+
+function PeriodChip({
+  selected,
+  count,
+  onClick,
+  children,
+}: {
+  selected: boolean;
+  count?: number;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Chip selected={selected} onClick={onClick}>
+      {children}
+      {count != null && (
+        <span className={`ml-1.5 tabular-nums ${selected ? "text-white/70" : "text-brand-500"}`}>
+          {count}
+        </span>
+      )}
+    </Chip>
+  );
+}
+
+function PeriodRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    // Libellé en colonne fixe : sur téléphone, les puces qui passent à la ligne
+    // restent alignées sous les premières au lieu de repartir sous le libellé.
+    <div role="group" aria-label={label} className="flex items-start gap-1.5">
+      <span className="flex min-h-touch w-14 shrink-0 items-center text-sm text-brand-600">
+        {label}
+      </span>
+      <div className="flex flex-wrap gap-1.5">{children}</div>
+    </div>
+  );
+}
 
 function CreateForm({ trucks, onDone }: { trucks: TruckDTO[]; onDone: () => void }) {
   const qc = useQueryClient();
@@ -497,6 +571,64 @@ export default function ContainersSection({ contractId }: { contractId?: string 
   });
   const trucks = trucksQ.data ?? [];
 
+  // Filtre année / mois : page Empotage seulement (la fiche contrat a ses
+  // propres paramètres d'URL et peu de conteneurs). Dans l'URL : un retour
+  // arrière ou un lien partagé retombe sur la même période.
+  const [params, setParams] = useSearchParams();
+  const filterable = !contractId;
+  const all = useMemo(
+    () =>
+      [...(containers.data ?? [])].sort((a, b) => containerDate(b).localeCompare(containerDate(a))),
+    [containers.data],
+  );
+  // Options tirées des données : jamais une période vide. Un paramètre qui ne
+  // correspond plus à rien (dernier conteneur du mois supprimé) retombe sur « tout ».
+  const years = countBy(all, (c) => monthKey(c).slice(0, 4));
+  const rawYear = params.get("annee");
+  const year = filterable && years.some(([y]) => y === rawYear) ? rawYear : null;
+  // Les mois se proposent dès que la vue tient sur une année : choisie, ou seule présente.
+  const scopeYear = year ?? (years.length === 1 ? years[0][0] : null);
+  const months = scopeYear
+    ? countBy(
+        all.filter((c) => monthKey(c).startsWith(scopeYear)),
+        monthKey,
+      )
+    : [];
+  const rawMonth = params.get("mois");
+  const month = filterable && months.some(([m]) => m === rawMonth) ? rawMonth : null;
+  const shown = filterable
+    ? all.filter(
+        (c) => (!year || monthKey(c).startsWith(year)) && (!month || monthKey(c) === month),
+      )
+    : (containers.data ?? []);
+
+  // Regroupement par mois (liste déjà triée du plus récent au plus ancien).
+  const groups: { key: string; items: ContainerDTO[] }[] = [];
+  for (const c of shown) {
+    const k = monthKey(c);
+    const last = groups[groups.length - 1];
+    if (last?.key === k) last.items.push(c);
+    else groups.push({ key: k, items: [c] });
+  }
+
+  function setPeriod(next: { annee?: string | null; mois?: string | null }) {
+    setParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        for (const [k, v] of Object.entries(next)) {
+          if (v) p.set(k, v);
+          else p.delete(k);
+        }
+        return p;
+      },
+      { replace: true },
+    );
+  }
+
+  const card = (c: ContainerDTO) => (
+    <ContainerCard key={c.id} c={c} trucks={trucks} contractCode={contractQ.data?.code} />
+  );
+
   return (
     <section className="mt-5">
       <SectionHeading
@@ -516,12 +648,60 @@ export default function ContainersSection({ contractId }: { contractId?: string 
         Conteneurs
         {containers.data && (
           <span className="ml-1.5 font-normal tabular-nums text-brand-500">
-            {containers.data.length}
+            {shown.length}
+            {shown.length > 0 && ` · ${fmtM3(totalM3(shown))}`}
           </span>
         )}
       </SectionHeading>
 
-      {showForm && <CreateForm trucks={trucks} onDone={() => setShowForm(false)} />}
+      {showForm && (
+        <CreateForm
+          trucks={trucks}
+          onDone={() => {
+            setShowForm(false);
+            // Le nouveau conteneur est daté d'aujourd'hui : sous un mois passé,
+            // il resterait invisible.
+            if (filterable) setPeriod({ annee: null, mois: null });
+          }}
+        />
+      )}
+
+      {filterable && years.length > 0 && (
+        <div className="mb-4 space-y-2">
+          <PeriodRow label="Année">
+            <PeriodChip selected={!year} onClick={() => setPeriod({ annee: null, mois: null })}>
+              Toutes
+            </PeriodChip>
+            {years.map(([y, n]) => (
+              <PeriodChip
+                key={y}
+                selected={year === y}
+                count={n}
+                onClick={() => setPeriod({ annee: y, mois: null })}
+              >
+                {y}
+              </PeriodChip>
+            ))}
+          </PeriodRow>
+          {months.length > 0 && (
+            <PeriodRow label="Mois">
+              <PeriodChip selected={!month} onClick={() => setPeriod({ mois: null })}>
+                Tous
+              </PeriodChip>
+              {months.map(([m, n]) => (
+                <PeriodChip
+                  key={m}
+                  selected={month === m}
+                  count={n}
+                  onClick={() => setPeriod({ mois: m })}
+                >
+                  {monthLabel(m)}
+                </PeriodChip>
+              ))}
+            </PeriodRow>
+          )}
+        </div>
+      )}
 
       <div className="space-y-2">
         {containers.isLoading && <SkeletonList count={3} lines={1} />}
@@ -544,9 +724,23 @@ export default function ContainersSection({ contractId }: { contractId?: string 
             Aucun conteneur. Créez-en un, puis ajoutez-y les pièces prises au stock.
           </EmptyState>
         )}
-        {containers.data?.map((c) => (
-          <ContainerCard key={c.id} c={c} trucks={trucks} contractCode={contractQ.data?.code} />
-        ))}
+        {filterable
+          ? groups.map((g, i) => (
+              <div key={g.key} className={`space-y-2${i > 0 ? " pt-4" : ""}`}>
+                {/* En-tête de mois : le volume du mois se lit sans additionner. */}
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 px-1">
+                  <h3 className="text-sm font-semibold text-brand-800">
+                    {monthLabel(g.key, true)}
+                  </h3>
+                  <span className="text-sm tabular-nums text-brand-500">
+                    {g.items.length} conteneur{g.items.length > 1 ? "s" : ""} ·{" "}
+                    {fmtM3(totalM3(g.items))}
+                  </span>
+                </div>
+                {g.items.map(card)}
+              </div>
+            ))
+          : shown.map(card)}
       </div>
     </section>
   );
