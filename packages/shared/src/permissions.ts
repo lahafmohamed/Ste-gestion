@@ -239,13 +239,14 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<
     ...full("rapport"),
   ],
   // Visiteur : regarde tout le parc, ne touche à rien, ne voit aucun prix.
-  // Lecture seule partout. Seul export : le stock (classeurs STOCK et SUIVI,
-  // volumes et pièces, aucun prix). Pas l'export contrat, qui porte l'argent
-  // quand on a Finances. Les dépenses lui arrivent sans montants
+  // Lecture seule partout, mais tous les exports Excel : stock (STOCK, SUIVI),
+  // finger joint, contrat, camion, débitage, conteneur. L'export contrat ne
+  // sort les FCFA qu'avec `finances.view` (feuille Comptes : `compta.view`),
+  // les autres n'en portent pas. Les dépenses lui arrivent sans montants
   // (`depenses.view`). Ni Finances, ni Comptabilité (comptes des tiers), ni
   // Ventes (prix de vente à la ligne), ni Rapport.
   VISITEUR: [
-    ...mod("contracts", "view"),
+    ...mod("contracts", "view", "export"),
     ...mod("reception", "view"),
     ...mod("etalage", "view"),
     ...mod("debitage", "view"),
