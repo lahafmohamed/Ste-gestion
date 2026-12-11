@@ -5,6 +5,7 @@ import {
   logUpdateSchema,
   measurementCreateSchema,
   truckCreateSchema,
+  truckSawnProgress,
   truckUpdateSchema,
   volumeDiameterM3,
   volumeGirthM3,
@@ -30,6 +31,60 @@ function serializeTruck(t: TruckWithRel) {
 }
 
 export async function truckRoutes(app: FastifyInstance) {
+  // Tableau « qu'est-ce qui reste à scier / à étaler ? » de la page Débitage.
+  // Calculé ici : la liste complète (/trucks + /production-runs) pèse plus de
+  // 20 Mo avec tous les billons et ne s'affichait pas sur la tablette.
+  app.get<{ Querystring: { contractId?: string } }>("/trucks/sawing-board", async (req) => {
+    const where = req.query.contractId ? { contractId: req.query.contractId } : undefined;
+    const [trucks, runs] = await Promise.all([
+      prisma.truck.findMany({
+        where,
+        orderBy: { arrivedAt: "desc" },
+        select: {
+          id: true,
+          contractId: true,
+          registration: true,
+          deliveryNote: true,
+          arrivedAt: true,
+          measurements: {
+            select: { context: true, logs: { select: { id: true, volumeM3: true } } },
+          },
+        },
+      }),
+      prisma.productionRun.findMany({
+        select: {
+          trucks: { select: { truckId: true } },
+          logs: { select: { logId: true } },
+        },
+      }),
+    ]);
+    const runLinks = runs.map((r) => ({
+      truckIds: r.trucks.map((x) => x.truckId),
+      logIds: r.logs.map((x) => x.logId),
+    }));
+    return trucks.map((t) => {
+      const p = truckSawnProgress(t, runLinks);
+      const hasDia = t.measurements.some((m) => m.context === "YARD_DIAMETER" && m.logs.length > 0);
+      const stage = p.complete
+        ? "FINI"
+        : p.total > 0
+          ? "A_SCIER"
+          : hasDia
+            ? "A_BILLONNER"
+            : "A_ETALER";
+      return {
+        id: t.id,
+        contractId: t.contractId,
+        registration: t.registration,
+        deliveryNote: t.deliveryNote,
+        arrivedAt: t.arrivedAt,
+        stage,
+        total: p.total,
+        sawn: p.sawn,
+      };
+    });
+  });
+
   // Liste (filtre par contrat)
   app.get<{ Querystring: { contractId?: string } }>("/trucks", async (req) => {
     const trucks = await prisma.truck.findMany({

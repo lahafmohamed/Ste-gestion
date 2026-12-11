@@ -223,12 +223,27 @@ export const stockApi = {
     req<StockMovementDTO>("/stock/import/apply", { method: "POST", body: JSON.stringify(data) }),
 };
 
+export type SawStage = "A_SCIER" | "A_BILLONNER" | "A_ETALER" | "FINI";
+export type SawingBoardRow = {
+  id: string;
+  contractId: string;
+  registration: string;
+  deliveryNote: string | null;
+  arrivedAt: string;
+  stage: SawStage;
+  total: number; // billons mesurés (girth)
+  sawn: number; // billons passés à la scie
+};
+
 export const trucksApi = {
   /** Tous contrats confondus — vue « parc entier » de la réception. */
   list: () => req<TruckDTO[]>("/trucks"),
   listByContract: (contractId: string) =>
     req<TruckDTO[]>(`/trucks?contractId=${encodeURIComponent(contractId)}`),
   get: (id: string) => req<TruckDTO>(`/trucks/${id}`),
+  /** Étape de chaque camion (à scier, à étaler…), calculée par l'API — léger. */
+  sawingBoard: (contractId?: string) =>
+    req<SawingBoardRow[]>("/trucks/sawing-board" + qs({ contractId })),
   create: (data: TruckCreateInput) =>
     req<TruckDTO>("/trucks", { method: "POST", body: JSON.stringify(data) }),
   update: (id: string, data: TruckUpdateInput) =>

@@ -27,6 +27,7 @@ import DepensesPage from "./pages/DepensesPage";
 import RapportPage from "./pages/RapportPage";
 import TruckDetailPage from "./pages/TruckDetailPage";
 import ProductionRunPage from "./pages/ProductionRunPage";
+import PackingListPage from "./pages/PackingListPage";
 
 // Réglages pensés pour le terrain : tablette au parc, réseau lent et coupé.
 // - staleTime 30 s : revenir sur une page déjà vue ne refait pas la requête et
@@ -144,6 +145,7 @@ export default function App() {
             {/* Fiche camion : lisible dès qu'un poste du parc est ouvert. */}
             <Route path="/trucks/:id" element={<TruckDetailPage />} />
             <Route path="/production-runs/:id" element={<Guard perm="debitage.view"><ProductionRunPage /></Guard>} />
+            <Route path="/packing-list" element={<Guard perm="debitage.view"><PackingListPage /></Guard>} />
             {/* Sans quoi un favori vers un module en veille (/ventes, /compta,
                 /rapport) affiche le chrome de l'app autour d'un vide. */}
             <Route path="*" element={<Navigate to="/" replace />} />
