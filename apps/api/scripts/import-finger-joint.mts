@@ -12,6 +12,8 @@
 // Rejouable : les saisies déjà reprises de ce fichier (même nom) sont
 // remplacées dans la même transaction, jamais doublées.
 //
+// Colonnes 4,5 / 2,5 cm = formats PANNEAU_45 / PANNEAU_25 (1,22 × 2,44 m).
+//
 //   pnpm --filter @ste/api exec tsx scripts/import-finger-joint.mts "<classeur.xlsx>"          (essai à blanc)
 //   pnpm --filter @ste/api exec tsx scripts/import-finger-joint.mts "<classeur.xlsx>" --apply
 import "dotenv/config";
@@ -90,11 +92,14 @@ for (let r = startRow + 1; r <= ws.rowCount; r++) {
   }
   const row: FjSheetRow = {
     date: a.toISOString().slice(0, 10),
-    produced: { "45": num(ws.getCell(`B${r}`).value), "25": num(ws.getCell(`C${r}`).value) },
-    out: { "45": num(ws.getCell(`E${r}`).value), "25": num(ws.getCell(`F${r}`).value) },
+    produced: {
+      PANNEAU_45: num(ws.getCell(`B${r}`).value),
+      PANNEAU_25: num(ws.getCell(`C${r}`).value),
+    },
+    out: { PANNEAU_45: num(ws.getCell(`E${r}`).value), PANNEAU_25: num(ws.getCell(`F${r}`).value) },
     k: num(ws.getCell(`K${r}`).value),
   };
-  if (row.produced["25"] || row.out["25"]) {
+  if (row.produced.PANNEAU_25 || row.out.PANNEAU_25) {
     warnings.push(`${row.date} : du 2,5 cm — le ponçage (non ventilé) est quand même porté sur le 4,5 cm`);
   }
   if (row.k + fjSum(row.out) < 0) warnings.push(`${row.date} : ponçage réel négatif (K ${row.k})`);
@@ -112,8 +117,8 @@ const openingDate = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7) - 1
 const sheet: FjSheet = {
   openingDate,
   opening: {
-    "45": num(ws.getCell(`B${startRow}`).value),
-    "25": num(ws.getCell(`C${startRow}`).value),
+    PANNEAU_45: num(ws.getCell(`B${startRow}`).value),
+    PANNEAU_25: num(ws.getCell(`C${startRow}`).value),
   },
   openingSanded: num(ws.getCell(`K${startRow}`).value),
   rows,
@@ -193,7 +198,7 @@ await prisma.$transaction(async (tx) => {
         sourceFile,
         lines: {
           create: m.lines
-            .map((l) => ({ thicknessMm: l.thicknessMm, count: l.count, sanded: l.sanded ?? 0 }))
+            .map((l) => ({ product: l.product, count: l.count, sanded: l.sanded ?? 0 }))
             .filter((l) => m.kind === "INVENTAIRE" || l.count > 0 || l.sanded > 0),
         },
       },

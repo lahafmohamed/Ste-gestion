@@ -676,11 +676,12 @@ model StockMovementLine {
   @@map("stock_movement_line")
 }
 
-// ── Finger joint : panneaux aboutés ───────────────────────────────────
-// Stock à part des avivés, compté en panneaux par épaisseur (classeur
-// « Finger joint production » du client). Un panneau produit est à poncer,
-// puis poncé ; une sortie part toujours du poncé. L'inventaire est une remise
-// à zéro de fin de journée. Calcul : fingerJointLedger (packages/shared).
+// ── Finger joint : panneaux et portes aboutés ─────────────────────────
+// Stock à part des avivés, compté en pièces par format (classeur « Finger
+// joint production » et tableau des formats du client). Une pièce produite
+// est à poncer, puis poncée ; une sortie part toujours du poncé. L'inventaire
+// est une remise à zéro de fin de journée. Calcul : fingerJointLedger
+// (packages/shared).
 
 enum FingerJointKind {
   INVENTAIRE
@@ -706,18 +707,21 @@ model FingerJointMovement {
   @@map("finger_joint_movement")
 }
 
-// Une ligne par épaisseur. PRODUCTION : count produits, sanded poncés ce
-// jour ; SORTIE : count sortis (sanded = 0) ; INVENTAIRE : count comptés,
-// sanded dont poncés.
+// Une ligne par format. `product` = code du catalogue FJ_PRODUCTS
+// (packages/shared, « PORTE_93 ») : texte et non enum, un nouveau format ne
+// demande pas de migration. Les dimensions (donc les m³) viennent du
+// catalogue. PRODUCTION : count produites, sanded poncées ce jour ; SORTIE :
+// count sorties (sanded = 0) ; INVENTAIRE : count comptées, sanded dont
+// poncées.
 model FingerJointLine {
-  id          String              @id @default(cuid())
-  movementId  String              @map("movement_id")
-  movement    FingerJointMovement @relation(fields: [movementId], references: [id], onDelete: Cascade)
-  thicknessMm Int                 @map("thickness_mm")
-  count       Int
-  sanded      Int                 @default(0)
+  id         String              @id @default(cuid())
+  movementId String              @map("movement_id")
+  movement   FingerJointMovement @relation(fields: [movementId], references: [id], onDelete: Cascade)
+  product    String
+  count      Int
+  sanded     Int                 @default(0)
 
-  @@unique([movementId, thicknessMm])
+  @@unique([movementId, product])
   @@map("finger_joint_line")
 }
 

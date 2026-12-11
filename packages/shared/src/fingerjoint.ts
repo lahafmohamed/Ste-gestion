@@ -1,10 +1,12 @@
-// ── Finger joint : panneaux aboutés ───────────────────────────────────
+// ── Finger joint : panneaux et portes aboutés ─────────────────────────
 // Calqué sur le classeur du client « Finger joint production NOVEMBRE 2026 »
-// (feuilles RECAP FINGER-JOINT et NOVEMBRE 2026). On compte des PANNEAUX par
-// épaisseur (4,5 cm, 2,5 cm), sans volume. Stock à part : la production ne
-// retire rien du stock d'avivés.
+// (feuilles RECAP FINGER-JOINT et NOVEMBRE 2026), puis sur son tableau des
+// formats (décembre 2026 : panneau complet et portes, colonne « Quantité
+// fabriquée »). On compte des PIÈCES par format ; le volume se calcule depuis
+// les dimensions du format, il n'est jamais saisi. Stock à part : la
+// production ne retire rien du stock d'avivés.
 //
-// Un panneau produit est d'abord « à poncer », puis « poncé ». Une sortie
+// Une pièce produite est d'abord « à poncer », puis « poncée ». Une sortie
 // (vente) part toujours du stock poncé : le reste à poncer ne bouge pas.
 //   à poncer = départ + produit − poncé
 //   poncé    = départ + poncé − sorti
@@ -15,13 +17,95 @@
 
 import { z } from "zod";
 
-/** Épaisseurs fabriquées, en millimètres (jamais de flottant en base). */
-export const FJ_THICKNESSES_MM = [45, 25] as const;
-export type FjThicknessMm = (typeof FJ_THICKNESSES_MM)[number];
+// ── Formats ────────────────────────────────────────────────────────────
 
-/** 45 → « 4,5 cm ». */
-export function fjThicknessLabel(mm: number): string {
-  return `${(mm / 10).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} cm`;
+/** Panneau complet 1,22 × 2,44 m, ou porte de 2,15 m de haut. */
+export type FjFamily = "PANNEAU" | "PORTE";
+
+export const FJ_FAMILY_LABELS: Record<FjFamily, string> = {
+  PANNEAU: "Panneaux complets",
+  PORTE: "Portes",
+};
+
+export type FjProduct = {
+  /** Clé en base (finger_joint_line.product). */
+  code: string;
+  family: FjFamily;
+  label: string;
+  /** Dimensions en millimètres (jamais de flottant en base). */
+  widthMm: number;
+  lengthMm: number;
+  thicknessMm: number;
+};
+
+/**
+ * Catalogue des formats, dans l'ordre d'affichage. Les panneaux de 4,5 et
+ * 2,5 cm sont ceux du classeur de novembre ; le 4 cm et les portes viennent
+ * du tableau des formats. Les portes font toutes 4 cm : le 63 sort de la
+ * presse en grande planche, coupée ensuite — on ne saisit que les portes
+ * coupées.
+ *
+ * Ne jamais retirer ni renommer un code : l'historique le référence, et une
+ * ligne au code inconnu serait ignorée du calcul. Un format qui ne se fait
+ * plus reste ici ; un nouveau format s'ajoute avec un nouveau code.
+ */
+export const FJ_PRODUCTS: readonly FjProduct[] = [
+  panel("PANNEAU_45", "Panneau 4,5 cm", 45),
+  panel("PANNEAU_40", "Panneau 4 cm", 40),
+  panel("PANNEAU_25", "Panneau 2,5 cm", 25),
+  door("PORTE_93", "Porte 93", 930),
+  door("PORTE_83", "Porte 83", 830),
+  door("PORTE_73", "Porte 73", 730),
+  door("PORTE_63", "Porte 63", 630),
+];
+
+/** Panneau complet : 1,22 × 2,44 m. */
+function panel(code: string, label: string, thicknessMm: number): FjProduct {
+  return { code, family: "PANNEAU", label, widthMm: 1220, lengthMm: 2440, thicknessMm };
+}
+
+/** Porte : 2,15 m de haut, 4 cm d'épaisseur. */
+function door(code: string, label: string, widthMm: number): FjProduct {
+  return { code, family: "PORTE", label, widthMm, lengthMm: 2150, thicknessMm: 40 };
+}
+
+export const FJ_PRODUCT_CODES: readonly string[] = FJ_PRODUCTS.map((p) => p.code);
+
+const PRODUCT_BY_CODE = new Map(FJ_PRODUCTS.map((p) => [p.code, p]));
+
+export function fjProduct(code: string): FjProduct | undefined {
+  return PRODUCT_BY_CODE.get(code);
+}
+
+export function isFjProduct(code: string): boolean {
+  return PRODUCT_BY_CODE.has(code);
+}
+
+/** Libellé d'un format (le code lui-même s'il est inconnu). */
+export function fjProductLabel(code: string): string {
+  return PRODUCT_BY_CODE.get(code)?.label ?? code;
+}
+
+/** « 0,93 × 2,15 × 0,04 » : en mètres, comme le tableau du client. */
+export function fjDimsLabel(p: FjProduct): string {
+  const m = (mm: number) => (mm / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 3 });
+  return `${m(p.widthMm)} × ${m(p.lengthMm)} × ${m(p.thicknessMm)}`;
+}
+
+/** Volume d'une pièce en mm³ (entier exact). */
+function pieceMm3(code: string): number {
+  const p = PRODUCT_BY_CODE.get(code);
+  return p ? p.widthMm * p.lengthMm * p.thicknessMm : 0;
+}
+
+/**
+ * Volume d'une répartition par format, m³. Somme en mm³ entiers puis une
+ * seule division : pas de dérive d'arrondi d'une ligne à l'autre.
+ */
+export function fjM3(by: FjBy): number {
+  let mm3 = 0;
+  for (const [code, n] of Object.entries(by)) mm3 += n * pieceMm3(code);
+  return mm3 / 1e9;
 }
 
 export const FingerJointKind = z.enum(["INVENTAIRE", "PRODUCTION", "SORTIE"]);
@@ -35,22 +119,19 @@ export const FJ_KIND_LABELS: Record<FingerJointKind, string> = {
 
 // ── Saisie ─────────────────────────────────────────────────────────────
 
-const panels = z.coerce.number().int().min(0).max(100_000);
+const pieces = z.coerce.number().int().min(0).max(100_000);
 
 /**
- * Une ligne par épaisseur. Le sens des deux nombres dépend du type :
- * - PRODUCTION : `count` panneaux produits, `sanded` panneaux entièrement
- *   poncés ce jour-là ;
- * - SORTIE : `count` panneaux sortis (du stock poncé), `sanded` inutilisé ;
- * - INVENTAIRE : `count` panneaux comptés, `sanded` dont poncés.
+ * Une ligne par format. Le sens des deux nombres dépend du type :
+ * - PRODUCTION : `count` pièces produites, `sanded` pièces entièrement
+ *   poncées ce jour-là ;
+ * - SORTIE : `count` pièces sorties (du stock poncé), `sanded` inutilisé ;
+ * - INVENTAIRE : `count` pièces comptées, `sanded` dont poncées.
  */
 export const fingerJointLineInput = z.object({
-  thicknessMm: z.coerce
-    .number()
-    .int()
-    .refine((v) => (FJ_THICKNESSES_MM as readonly number[]).includes(v), "Épaisseur inconnue"),
-  count: panels,
-  sanded: panels.optional(),
+  product: z.string().refine(isFjProduct, "Format inconnu"),
+  count: pieces,
+  sanded: pieces.optional(),
 });
 export type FingerJointLineInput = z.infer<typeof fingerJointLineInput>;
 
@@ -60,31 +141,31 @@ export const fingerJointMovementCreateSchema = z
     movedAt: z.coerce.date(),
     reference: z.string().trim().max(60).optional(),
     note: z.string().trim().max(500).optional(),
-    lines: z.array(fingerJointLineInput).min(1, "Au moins une épaisseur"),
+    lines: z.array(fingerJointLineInput).min(1, "Au moins un format"),
   })
   .superRefine((d, ctx) => {
-    const seen = new Set<number>();
+    const seen = new Set<string>();
     for (const l of d.lines) {
-      if (seen.has(l.thicknessMm)) {
-        ctx.addIssue({ code: "custom", message: "Épaisseur en double", path: ["lines"] });
+      if (seen.has(l.product)) {
+        ctx.addIssue({ code: "custom", message: "Format en double", path: ["lines"] });
       }
-      seen.add(l.thicknessMm);
+      seen.add(l.product);
       if (d.kind === "INVENTAIRE" && (l.sanded ?? 0) > l.count) {
         ctx.addIssue({
           code: "custom",
-          message: `${fjThicknessLabel(l.thicknessMm)} : plus de poncés que de panneaux comptés`,
+          message: `${fjProductLabel(l.product)} : plus de poncées que de pièces comptées`,
           path: ["lines"],
         });
       }
     }
     const moved = d.lines.some((l) => l.count > 0 || (d.kind === "PRODUCTION" && (l.sanded ?? 0) > 0));
     if (d.kind !== "INVENTAIRE" && !moved) {
-      ctx.addIssue({ code: "custom", message: "Aucun panneau saisi", path: ["lines"] });
+      ctx.addIssue({ code: "custom", message: "Aucune pièce saisie", path: ["lines"] });
     }
   });
 export type FingerJointMovementCreateInput = z.infer<typeof fingerJointMovementCreateSchema>;
 
-export type FingerJointLineDTO = { thicknessMm: number; count: number; sanded: number };
+export type FingerJointLineDTO = { product: string; count: number; sanded: number };
 
 export type FingerJointMovementDTO = {
   id: string;
@@ -101,7 +182,7 @@ export type FingerJointMovementDTO = {
 
 // ── Calcul ─────────────────────────────────────────────────────────────
 
-/** Panneaux par épaisseur, clé = millimètres (« 45 »). */
+/** Pièces par format, clé = code du format (« PORTE_93 »). */
 export type FjBy = Record<string, number>;
 
 export type FjStock = {
@@ -134,7 +215,7 @@ export type FingerJointLedger = {
   current: FjStock;
   /**
    * Inventaire dans le mois : écart (clôture − départ − produit + sorti) par
-   * épaisseur. null quand aucun inventaire ne tombe dans le mois.
+   * format. null quand aucun inventaire ne tombe dans le mois.
    */
   adjustment: FjBy | null;
 };
@@ -144,7 +225,6 @@ export type FingerJointMonthDTO = FingerJointLedger & {
   month: string;
   /** Mois qui portent au moins une saisie, du plus ancien au plus récent. */
   months: string[];
-  thicknesses: number[];
   /** Saisies du mois, plus récentes d'abord. */
   movements: FingerJointMovementDTO[];
 };
@@ -153,16 +233,30 @@ type LedgerMovement = {
   kind: FingerJointKind;
   movedAt: Date | string;
   createdAt?: Date | string;
-  lines: { thicknessMm: number; count: number; sanded?: number | null }[];
+  lines: { product: string; count: number; sanded?: number | null }[];
 };
 
 export function fjZero(): FjBy {
-  return Object.fromEntries(FJ_THICKNESSES_MM.map((t) => [String(t), 0]));
+  return Object.fromEntries(FJ_PRODUCT_CODES.map((c) => [c, 0]));
 }
 
-/** Somme des épaisseurs. */
+/** Somme des formats, en pièces. */
 export function fjSum(by: FjBy): number {
   return Object.values(by).reduce((s, n) => s + n, 0);
+}
+
+/**
+ * Formats qui portent quelque chose dans le mois (mouvement, stock au départ
+ * ou en fin de mois), dans l'ordre du catalogue. Pas le stock d'aujourd'hui :
+ * un format lancé en décembre n'a rien à faire dans le récap de novembre. Au
+ * moins un : le premier du catalogue quand rien ne bouge.
+ */
+export function fjUsedProducts(l: FingerJointLedger): string[] {
+  const used = FJ_PRODUCT_CODES.filter((c) => {
+    if (l.opening.total[c] || l.closing.total[c]) return true;
+    return l.days.some((d) => d.produced[c] || d.out[c] || d.sandedToday[c] || d.stock.total[c]);
+  });
+  return used.length ? used : [FJ_PRODUCT_CODES[0]];
 }
 
 /** Jour UTC d'une date (UTC = heure d'Abidjan). */
@@ -209,7 +303,7 @@ function replay(movements: LedgerMovement[]): FingerJointDayDTO[] {
     const out = fjZero();
     for (const m of list) {
       for (const l of m.lines) {
-        const k = String(l.thicknessMm);
+        const k = l.product;
         if (!(k in produced)) continue;
         if (m.kind === "PRODUCTION") {
           produced[k] += l.count;
@@ -234,7 +328,7 @@ function replay(movements: LedgerMovement[]): FingerJointDayDTO[] {
       state.sanded = fjZero();
       state.toSand = fjZero();
       for (const l of inv.lines) {
-        const k = String(l.thicknessMm);
+        const k = l.product;
         if (!(k in state.sanded)) continue;
         state.sanded[k] = l.sanded ?? 0;
         state.toSand[k] = l.count - (l.sanded ?? 0);
@@ -288,6 +382,9 @@ export function fingerJointLedger(movements: LedgerMovement[], month: string): F
 // toucher le « reste à poncer » (L = L + produit − vendu − K). Le ponçage
 // réel d'une ligne est donc K + vendu : 0 sur ces lignes, K partout ailleurs.
 
+/** Formats des colonnes du classeur mensuel : panneaux 4,5 et 2,5 cm. */
+export const FJ_SHEET_PRODUCTS = ["PANNEAU_45", "PANNEAU_25"] as const;
+
 export type FjSheetRow = {
   /** Jour UTC AAAA-MM-JJ. */
   date: string;
@@ -308,23 +405,22 @@ export type FjSheet = {
 
 /**
  * Saisies équivalentes au classeur. Le ponçage n'y est pas ventilé par
- * épaisseur : il est porté sur `sandedThicknessMm` (4,5 cm, seule épaisseur
- * produite en novembre 2026).
+ * épaisseur : il est porté sur `sandedProduct` (panneau 4,5 cm, seul format
+ * produit en novembre 2026).
  */
 export function fingerJointFromSheet(
   sheet: FjSheet,
-  sandedThicknessMm: FjThicknessMm = 45,
+  sandedProduct: (typeof FJ_SHEET_PRODUCTS)[number] = "PANNEAU_45",
 ): (LedgerMovement & { movedAt: string })[] {
   const at = (day: string) => `${day}T12:00:00.000Z`;
-  const sk = String(sandedThicknessMm);
   const out: (LedgerMovement & { movedAt: string })[] = [
     {
       kind: "INVENTAIRE",
       movedAt: at(sheet.openingDate),
-      lines: FJ_THICKNESSES_MM.map((t) => ({
-        thicknessMm: t,
-        count: sheet.opening[String(t)] ?? 0,
-        sanded: String(t) === sk ? sheet.openingSanded : 0,
+      lines: FJ_SHEET_PRODUCTS.map((p) => ({
+        product: p,
+        count: sheet.opening[p] ?? 0,
+        sanded: p === sandedProduct ? sheet.openingSanded : 0,
       })),
     },
   ];
@@ -335,10 +431,10 @@ export function fingerJointFromSheet(
       out.push({
         kind: "PRODUCTION",
         movedAt: at(r.date),
-        lines: FJ_THICKNESSES_MM.map((t) => ({
-          thicknessMm: t,
-          count: r.produced[String(t)] ?? 0,
-          sanded: String(t) === sk ? sanded : 0,
+        lines: FJ_SHEET_PRODUCTS.map((p) => ({
+          product: p,
+          count: r.produced[p] ?? 0,
+          sanded: p === sandedProduct ? sanded : 0,
         })),
       });
     }
@@ -346,7 +442,7 @@ export function fingerJointFromSheet(
       out.push({
         kind: "SORTIE",
         movedAt: at(r.date),
-        lines: FJ_THICKNESSES_MM.map((t) => ({ thicknessMm: t, count: r.out[String(t)] ?? 0 })),
+        lines: FJ_SHEET_PRODUCTS.map((p) => ({ product: p, count: r.out[p] ?? 0 })),
       });
     }
   }

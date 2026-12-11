@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { Prisma } from "@prisma/client";
 import {
-  FJ_THICKNESSES_MM,
+  FJ_PRODUCT_CODES,
   fingerJointLedger,
   fingerJointMovementCreateSchema,
   fjDayKey,
@@ -15,17 +15,24 @@ import { prisma } from "../prisma.js";
 import { userHas } from "../permissions.js";
 import { fingerJointWorkbook, fjMonthTitle } from "../fingerjoint-excel.js";
 
-// Finger joint : panneaux aboutés, stock à part des avivés. Les saisies sont
-// peu nombreuses (une journée, de temps en temps une sortie) : le mois se
-// calcule en rejouant tout l'historique (fingerJointLedger, packages/shared).
+// Finger joint : panneaux et portes aboutés, stock à part des avivés. Les
+// saisies sont peu nombreuses (une journée, de temps en temps une sortie) : le
+// mois se calcule en rejouant tout l'historique (fingerJointLedger,
+// packages/shared).
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 const include = {
-  lines: { orderBy: { thicknessMm: "desc" as const } },
+  lines: true,
   user: { select: { name: true } },
 };
 type MovementRow = Prisma.FingerJointMovementGetPayload<{ include: typeof include }>;
+
+/** Lignes dans l'ordre du catalogue (panneaux, puis portes de la plus large). */
+const catalogOrder = (code: string) => {
+  const i = FJ_PRODUCT_CODES.indexOf(code);
+  return i === -1 ? FJ_PRODUCT_CODES.length : i;
+};
 
 function serialize(m: MovementRow): FingerJointMovementDTO {
   return {
@@ -37,7 +44,9 @@ function serialize(m: MovementRow): FingerJointMovementDTO {
     sourceFile: m.sourceFile,
     createdAt: m.createdAt.toISOString(),
     createdBy: m.user?.name ?? null,
-    lines: m.lines.map((l) => ({ thicknessMm: l.thicknessMm, count: l.count, sanded: l.sanded })),
+    lines: m.lines
+      .map((l) => ({ product: l.product, count: l.count, sanded: l.sanded }))
+      .sort((a, b) => catalogOrder(a.product) - catalogOrder(b.product)),
   };
 }
 
@@ -66,7 +75,6 @@ async function monthReport(month: string): Promise<FingerJointMonthDTO> {
   return {
     month,
     months,
-    thicknesses: [...FJ_THICKNESSES_MM],
     ...fingerJointLedger(all, month),
     movements: all
       .filter((m) => fjDayKey(m.movedAt).slice(0, 7) === month)
@@ -112,10 +120,10 @@ export async function fingerJointRoutes(app: FastifyInstance) {
         userId: req.user.sub,
         lines: {
           create: d.lines
-            // Une sortie ne ponce rien ; une épaisseur sans rien n'est pas
-            // gardée, sauf à l'inventaire (un zéro compté est une information).
+            // Une sortie ne ponce rien ; un format sans rien n'est pas gardé,
+            // sauf à l'inventaire (un zéro compté est une information).
             .map((l) => ({
-              thicknessMm: l.thicknessMm,
+              product: l.product,
               count: l.count,
               sanded: d.kind === "SORTIE" ? 0 : (l.sanded ?? 0),
             }))

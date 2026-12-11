@@ -1,12 +1,22 @@
 import ExcelJS from "exceljs";
-import { fjSum, fjThicknessLabel, type FingerJointMonthDTO, type FjBy } from "@ste/shared";
+import {
+  FJ_PRODUCTS,
+  fjM3,
+  fjProductLabel,
+  fjSum,
+  fjUsedProducts,
+  type FingerJointMonthDTO,
+  type FjBy,
+} from "@ste/shared";
 
 // ── Classeur « Finger joint production », mise en page du client ──────
-// RECAP FINGER-JOINT : stock départ, production, sorties, stock restant par
-// épaisseur. Feuille du mois : une ligne par jour — production, vente, stock,
-// puis le ponçage (poncés du jour, stock poncé, reste à poncer). Le classeur
-// du client compensait chaque vente par un « poncé » négatif ; ici la vente
-// sort du stock poncé, les colonnes de ponçage n'ont plus de nombre négatif.
+// RECAP FINGER-JOINT : une ligne par format, comme le tableau des formats du
+// client (Width, Length, Thickness en mètres, Quantité fabriquée), puis le
+// stock du mois et les m³ — en formules, avec leur résultat. Feuille du mois :
+// une ligne par jour — production, vente, stock par format, puis le ponçage
+// (poncés du jour, stock poncé, reste à poncer) et les m³. Le classeur du
+// client compensait chaque vente par un « poncé » négatif ; ici la vente sort
+// du stock poncé, les colonnes de ponçage n'ont plus de nombre négatif.
 
 /** « 2026-11 » → « NOVEMBRE 2026 ». */
 export function fjMonthTitle(month: string): string {
@@ -32,70 +42,123 @@ function box(ws: ExcelJS.Worksheet, fromRow: number, toRow: number, fromCol: num
   }
 }
 
+const M3_FMT = "0.000";
+/** 1.22, 2.44, 0.04, 0.045 : les décimales utiles, sans zéros de traîne. */
+const DIM_FMT = "0.00#";
+
+/** « PORTE 93 », « PANNEAU 4,5 CM » : en-têtes du classeur. */
+const head = (code: string) => fjProductLabel(code).toUpperCase();
+
 export function fingerJointWorkbook(m: FingerJointMonthDTO): ExcelJS.Workbook {
   const wb = new ExcelJS.Workbook();
   const title = fjMonthTitle(m.month);
-  const ths = m.thicknesses;
-  const labels = ths.map((t) => fjThicknessLabel(t).replace(",", ".").replace(" ", ""));
-  const v = (by: FjBy, t: number) => by[String(t)] ?? 0;
+  const v = (by: FjBy, code: string) => by[code] ?? 0;
 
-  // ── Récap ──
+  // ── Récap : une ligne par format (tout le catalogue, mise en page stable) ──
   const rec = wb.addWorksheet("RECAP FINGER-JOINT");
-  const lastCol = 2 + ths.length + 1; // B + épaisseurs + total
-  rec.mergeCells(2, 2, 2, lastCol);
+  const recCols = [
+    "FORMAT",
+    "WIDTH (m)",
+    "LENGTH (m)",
+    "THICKNESS (m)",
+    "STOCK DEPART",
+    "QUANTITE FABRIQUEE",
+    "SORTIE DU MOIS",
+    ...(m.adjustment ? ["ECART INVENTAIRE"] : []),
+    "STOCK RESTANT",
+    "DONT PONCES",
+    "RESTE A PONCER",
+    "M³ FABRIQUES",
+    "M³ EN STOCK",
+  ] as const;
+  type RecCol = (typeof recCols)[number];
+  const at = (name: RecCol) => 2 + recCols.indexOf(name);
+  const L = (name: RecCol) => rec.getColumn(at(name)).letter;
+  const recLast = 2 + recCols.length - 1;
+
+  rec.mergeCells(2, 2, 2, recLast);
   rec.getCell(2, 2).value = `RESUME PRODUCTION ${title}`;
   rec.getCell(2, 2).font = { bold: true, size: 14 };
   rec.getCell(2, 2).alignment = { horizontal: "center" };
   const rh = rec.getRow(4);
-  labels.forEach((l, i) => (rh.getCell(3 + i).value = l));
-  rh.getCell(lastCol).value = "TOTAL PANNEAUX";
+  recCols.forEach((c, i) => (rh.getCell(2 + i).value = c));
   header(rh);
+  rh.height = 32;
 
-  // Stock restant en formule (départ + production − sorties ± écart), avec
-  // son résultat : juste même sans recalcul.
-  const letter = (i: number) => rec.getColumn(3 + i).letter;
-  const rows: { label: string; by: FjBy; formula?: (c: string) => string; bold?: boolean }[] = [
-    { label: "STOCK DEPART", by: m.opening.total },
-    { label: "PRODUCTION MENSUEL", by: m.totals.produced },
-    { label: "SORTIE DU MOIS", by: m.totals.out },
-    ...(m.adjustment ? [{ label: "ECART INVENTAIRE", by: m.adjustment }] : []),
-    {
-      label: "STOCK RESTANT",
-      by: m.closing.total,
-      formula: (c: string) => `(${c}5+${c}6)-${c}7${m.adjustment ? `+${c}8` : ""}`,
-      bold: true,
-    },
-    { label: "DONT PONCES", by: m.closing.sanded },
-    { label: "RESTE A PONCER", by: m.closing.toSand },
-  ];
   let r = 5;
-  for (const x of rows) {
+  for (const p of FJ_PRODUCTS) {
     const row = rec.getRow(r);
-    row.getCell(2).value = x.label;
-    ths.forEach((t, i) => {
-      const c = letter(i);
-      row.getCell(3 + i).value = x.formula ? { formula: x.formula(c), result: v(x.by, t) } : v(x.by, t);
-    });
-    row.getCell(lastCol).value = {
-      formula: `SUM(${letter(0)}${r}:${letter(ths.length - 1)}${r})`,
-      result: fjSum(x.by),
+    const c = p.code;
+    const dims = `${L("WIDTH (m)")}${r}*${L("LENGTH (m)")}${r}*${L("THICKNESS (m)")}${r}`;
+    row.getCell(at("FORMAT")).value = head(c);
+    row.getCell(at("WIDTH (m)")).value = p.widthMm / 1000;
+    row.getCell(at("LENGTH (m)")).value = p.lengthMm / 1000;
+    row.getCell(at("THICKNESS (m)")).value = p.thicknessMm / 1000;
+    for (const k of ["WIDTH (m)", "LENGTH (m)", "THICKNESS (m)"] as const) {
+      row.getCell(at(k)).numFmt = DIM_FMT;
+    }
+    row.getCell(at("STOCK DEPART")).value = v(m.opening.total, c);
+    row.getCell(at("QUANTITE FABRIQUEE")).value = v(m.totals.produced, c);
+    row.getCell(at("SORTIE DU MOIS")).value = v(m.totals.out, c);
+    if (m.adjustment) row.getCell(at("ECART INVENTAIRE")).value = v(m.adjustment, c);
+    // Stock restant = départ + fabriqué − sorti (± écart d'inventaire).
+    const stock =
+      `${L("STOCK DEPART")}${r}+${L("QUANTITE FABRIQUEE")}${r}-${L("SORTIE DU MOIS")}${r}` +
+      (m.adjustment ? `+${L("ECART INVENTAIRE")}${r}` : "");
+    row.getCell(at("STOCK RESTANT")).value = { formula: stock, result: v(m.closing.total, c) };
+    row.getCell(at("DONT PONCES")).value = v(m.closing.sanded, c);
+    row.getCell(at("RESTE A PONCER")).value = v(m.closing.toSand, c);
+    row.getCell(at("M³ FABRIQUES")).value = {
+      formula: `${L("QUANTITE FABRIQUEE")}${r}*${dims}`,
+      result: fjM3({ [c]: v(m.totals.produced, c) }),
     };
-    if (x.bold) row.font = { bold: true };
+    row.getCell(at("M³ EN STOCK")).value = {
+      formula: `${L("STOCK RESTANT")}${r}*${dims}`,
+      result: fjM3({ [c]: v(m.closing.total, c) }),
+    };
+    row.getCell(at("M³ FABRIQUES")).numFmt = M3_FMT;
+    row.getCell(at("M³ EN STOCK")).numFmt = M3_FMT;
     r++;
   }
-  const recLast = r - 1;
-  box(rec, 4, recLast, 2, lastCol);
-  rec.getColumn(2).width = 24;
-  for (let c = 3; c <= lastCol; c++) rec.getColumn(c).width = 16;
+  const firstRec = 5;
+  const lastRec = r - 1;
+  const tot = rec.getRow(r);
+  tot.getCell(at("FORMAT")).value = "TOTAL";
+  // Colonnes totalisées (les dimensions ne s'additionnent pas).
+  const sums: Partial<Record<RecCol, number>> = {
+    "STOCK DEPART": fjSum(m.opening.total),
+    "QUANTITE FABRIQUEE": fjSum(m.totals.produced),
+    "SORTIE DU MOIS": fjSum(m.totals.out),
+    "ECART INVENTAIRE": m.adjustment ? fjSum(m.adjustment) : 0,
+    "STOCK RESTANT": fjSum(m.closing.total),
+    "DONT PONCES": fjSum(m.closing.sanded),
+    "RESTE A PONCER": fjSum(m.closing.toSand),
+    "M³ FABRIQUES": fjM3(m.totals.produced),
+    "M³ EN STOCK": fjM3(m.closing.total),
+  };
+  for (const name of recCols) {
+    const result = sums[name];
+    if (result === undefined) continue;
+    const cell = tot.getCell(at(name));
+    cell.value = { formula: `SUM(${L(name)}${firstRec}:${L(name)}${lastRec})`, result };
+    if (name.startsWith("M³")) cell.numFmt = M3_FMT;
+  }
+  tot.font = { bold: true };
+  box(rec, 4, r, 2, recLast);
+  rec.getColumn(at("FORMAT")).width = 20;
+  for (let c = at("WIDTH (m)"); c <= recLast; c++) rec.getColumn(c).width = 13;
 
-  // ── Feuille du mois ──
+  // ── Feuille du mois : formats qui portent quelque chose ce mois-ci ──
   const ws = wb.addWorksheet(title);
-  const n = ths.length;
-  // Groupes : PRODUCTION, VENTE, STOCK (n + total chacun), puis PONÇAGE (3).
+  const products = fjUsedProducts(m);
+  const n = products.length;
+  // Groupes : PRODUCTION, VENTE, STOCK (n + total chacun), PONÇAGE (3), m³ (2).
   const groups = ["PRODUCTION", "VENTE", "STOCK"];
   const groupStart = (g: number) => 2 + g * (n + 1);
   const ponc = groupStart(3);
-  ws.mergeCells(1, 1, 1, ponc + 2);
+  const vol = ponc + 3;
+  const last = vol + 1;
+  ws.mergeCells(1, 1, 1, last);
   ws.getCell(1, 1).value = `Production follow up — ${title}`;
   ws.getCell(1, 1).font = { bold: true, size: 14 };
   ws.getCell(1, 1).alignment = { horizontal: "center" };
@@ -105,7 +168,7 @@ export function fingerJointWorkbook(m: FingerJointMonthDTO): ExcelJS.Workbook {
     const s = groupStart(gi);
     ws.mergeCells(2, s, 2, s + n);
     g2.getCell(s).value = g;
-    labels.forEach((l, i) => (h3.getCell(s + i).value = l));
+    products.forEach((p, i) => (h3.getCell(s + i).value = head(p)));
     h3.getCell(s + n).value = "Total";
   });
   ws.mergeCells(2, ponc, 2, ponc + 2);
@@ -113,15 +176,22 @@ export function fingerJointWorkbook(m: FingerJointMonthDTO): ExcelJS.Workbook {
   h3.getCell(ponc).value = "PONCES DU JOUR";
   h3.getCell(ponc + 1).value = "STOCK PONCE";
   h3.getCell(ponc + 2).value = "RESTE A PONCER";
-  h3.getCell(ponc + 3).value = "";
+  ws.mergeCells(2, vol, 2, last);
+  g2.getCell(vol).value = "VOLUME";
+  h3.getCell(vol).value = "M³ PRODUITS";
+  h3.getCell(last).value = "M³ EN STOCK";
   header(g2);
   header(h3);
   h3.height = 32;
 
   const put = (row: ExcelJS.Row, start: number, by: FjBy | null) => {
     if (!by) return;
-    ths.forEach((t, i) => (row.getCell(start + i).value = v(by, t)));
+    products.forEach((p, i) => (row.getCell(start + i).value = v(by, p)));
     row.getCell(start + n).value = fjSum(by);
+  };
+  const m3 = (cell: ExcelJS.Cell, value: number | ExcelJS.CellFormulaValue) => {
+    cell.value = value;
+    cell.numFmt = M3_FMT;
   };
 
   const dep = ws.getRow(4);
@@ -129,6 +199,7 @@ export function fingerJointWorkbook(m: FingerJointMonthDTO): ExcelJS.Workbook {
   put(dep, groupStart(2), m.opening.total);
   dep.getCell(ponc + 1).value = fjSum(m.opening.sanded);
   dep.getCell(ponc + 2).value = fjSum(m.opening.toSand);
+  m3(dep.getCell(last), fjM3(m.opening.total));
   dep.font = { italic: true };
 
   r = 5;
@@ -142,26 +213,30 @@ export function fingerJointWorkbook(m: FingerJointMonthDTO): ExcelJS.Workbook {
     row.getCell(ponc).value = fjSum(d.sandedToday);
     row.getCell(ponc + 1).value = fjSum(d.stock.sanded);
     row.getCell(ponc + 2).value = fjSum(d.stock.toSand);
-    if (d.inventory) row.getCell(ponc + 3).value = "Inventaire (comptage du soir)";
+    m3(row.getCell(vol), fjM3(d.produced));
+    m3(row.getCell(last), fjM3(d.stock.total));
+    if (d.inventory) row.getCell(last + 1).value = "Inventaire (comptage du soir)";
   }
   const lastDay = r - 1;
-  const tot = ws.getRow(r);
-  tot.getCell(1).value = "Total";
+  const total = ws.getRow(r);
+  total.getCell(1).value = "Total";
   const col = (c: number) => ws.getColumn(c).letter;
   const sum = (c: number, result: number) =>
     m.days.length ? { formula: `SUM(${col(c)}5:${col(c)}${lastDay})`, result } : 0;
   for (const g of [0, 1]) {
     const by = g === 0 ? m.totals.produced : m.totals.out;
-    ths.forEach((t, i) => (tot.getCell(groupStart(g) + i).value = sum(groupStart(g) + i, v(by, t))));
-    tot.getCell(groupStart(g) + n).value = sum(groupStart(g) + n, fjSum(by));
+    products.forEach((p, i) => (total.getCell(groupStart(g) + i).value = sum(groupStart(g) + i, v(by, p))));
+    total.getCell(groupStart(g) + n).value = sum(groupStart(g) + n, fjSum(by));
   }
-  tot.getCell(ponc).value = sum(ponc, fjSum(m.totals.sandedToday));
-  tot.font = { bold: true };
+  total.getCell(ponc).value = sum(ponc, fjSum(m.totals.sandedToday));
+  m3(total.getCell(vol), sum(vol, fjM3(m.totals.produced)));
+  total.font = { bold: true };
 
-  box(ws, 2, r, 1, ponc + 2);
+  box(ws, 2, r, 1, last);
   ws.getColumn(1).width = 13;
-  for (let c = 2; c <= ponc + 2; c++) ws.getColumn(c).width = c >= ponc ? 14 : 9;
-  ws.getColumn(ponc + 3).width = 28;
+  for (let c = 2; c < ponc; c++) ws.getColumn(c).width = 10;
+  for (let c = ponc; c <= last; c++) ws.getColumn(c).width = 14;
+  ws.getColumn(last + 1).width = 28;
   ws.views = [{ state: "frozen", xSplit: 1, ySplit: 3 }];
 
   return wb;

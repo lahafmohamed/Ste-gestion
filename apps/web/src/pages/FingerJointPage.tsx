@@ -1,35 +1,44 @@
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
+  FJ_FAMILY_LABELS,
   FJ_KIND_LABELS,
-  FJ_THICKNESSES_MM,
+  FJ_PRODUCTS,
+  fjDimsLabel,
+  fjM3,
+  fjProduct,
+  fjProductLabel,
   fjSum,
-  fjThicknessLabel,
+  fjUsedProducts,
   type FingerJointDayDTO,
   type FingerJointKind,
   type FingerJointMonthDTO,
   type FingerJointMovementDTO,
   type FjBy,
+  type FjFamily,
 } from "@ste/shared";
 import { PageHeader } from "../components/Layout";
 import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
 import Card, { Kpi, KpiStrip, SectionHeading } from "../components/ui/Card";
+import Chip from "../components/ui/Chip";
 import ConfirmDialog from "../components/ui/ConfirmDialog";
 import DateField from "../components/ui/DateField";
 import { EmptyState, FormError, Notice, QueryError } from "../components/ui/Feedback";
-import Input, { Field } from "../components/ui/Input";
+import Input, { Field, inputErrorCls } from "../components/ui/Input";
 import { SkeletonCard } from "../components/ui/Skeleton";
 import { TableWrap } from "../components/ui/Table";
 import { IconArrowLeft, IconArrowRight, IconPlus } from "../components/icons";
 import { downloadFile, fingerJointApi } from "../lib/api";
 import { useCan } from "../lib/auth";
-import { fmtInt, todayISO } from "../lib/format";
+import { fmtDec3, fmtInt, fmtM3, todayISO } from "../lib/format";
 
-// Finger joint : panneaux aboutés 4,5 et 2,5 cm, tenus comme le classeur du
-// client (RECAP + une ligne par jour). Stock à part des avivés. Un panneau
-// produit est à poncer, puis poncé ; une sortie part du stock poncé.
+// Finger joint : panneaux (4,5 / 4 / 2,5 cm) et portes (93 / 83 / 73 / 63)
+// aboutés, tenus comme le classeur du client (RECAP + une ligne par jour) et
+// son tableau des formats. On compte des pièces par format ; les m³ viennent
+// des dimensions du format. Stock à part des avivés. Une pièce produite est à
+// poncer, puis poncée ; une sortie part du stock poncé.
 
 type Mode = null | FingerJointKind;
 
@@ -75,22 +84,16 @@ function n(v: number, tone = ""): ReactNode {
   return <span className={v < 0 ? "text-red-600" : tone}>{fmtInt(v).replace("-", "−")}</span>;
 }
 
-/** Épaisseurs qui portent quelque chose ce mois-ci (au moins le 4,5 cm). */
-function usedThicknesses(d: FingerJointMonthDTO): number[] {
-  const used = d.thicknesses.filter((t) => {
-    const k = String(t);
-    const all = [d.opening.total, d.closing.total, d.current.total];
-    if (all.some((by) => by[k])) return true;
-    return d.days.some((x) => x.produced[k] || x.out[k] || x.sandedToday[k] || x.stock.total[k]);
-  });
-  return used.length ? used : [d.thicknesses[0]];
+/** m³ en colonne : trois décimales fixes (virgules alignées), zéro = tiret. */
+function m3(v: number): ReactNode {
+  if (Math.abs(v) < 0.0005) return <span className="text-brand-500">—</span>;
+  return <span className={v < 0 ? "text-red-600" : ""}>{fmtDec3(v)}</span>;
 }
 
-/** « 4,5 cm 577 · 2,5 cm 12 » — détail par épaisseur sous une tuile. */
-function split(by: FjBy, ths: number[]) {
-  if (ths.length < 2) return ths.length ? fjThicknessLabel(ths[0]) : undefined;
-  return ths.map((t) => `${fjThicknessLabel(t)} ${fmtInt(by[String(t)] ?? 0)}`).join(" · ");
-}
+/** Une pièce seule d'une répartition, pour le m³ d'un format. */
+const only = (by: FjBy, code: string): FjBy => ({ [code]: by[code] ?? 0 });
+
+const plural = (k: number, word: string) => `${fmtInt(k)} ${word}${Math.abs(k) > 1 ? "s" : ""}`;
 
 export default function FingerJointPage() {
   const can = useCan();
@@ -149,16 +152,17 @@ export default function FingerJointPage() {
     }
   }
 
-  const ths = d ? usedThicknesses(d) : [...FJ_THICKNESSES_MM].slice(0, 1);
+  const products = d ? fjUsedProducts(d) : [FJ_PRODUCTS[0].code];
   const first = d?.months[0];
   const canInventory = can("fingerjoint.edit");
   const canEntry = can("fingerjoint.create");
+  const productionDays = d ? d.days.filter((x) => fjSum(x.produced) > 0).length : 0;
 
   return (
     <>
       <PageHeader
         title="Finger joint"
-        subtitle="Panneaux aboutés : production du jour, ponçage, sorties. Stock à part des avivés."
+        subtitle="Panneaux et portes aboutés : production du jour, ponçage, sorties. Stock à part des avivés."
         right={
           can("fingerjoint.export") && (
             <Button size="sm" disabled={exporting || !d} onClick={exportMonth}>
@@ -188,27 +192,27 @@ export default function FingerJointPage() {
                 bare
                 label="En stock aujourd'hui"
                 value={fmtInt(fjSum(d.current.total))}
-                hint={split(d.current.total, ths)}
+                hint={`pièces · ${fmtM3(fjM3(d.current.total))}`}
               />
               <Kpi
                 bare
                 tone="parc"
                 label="Poncés, prêts à sortir"
                 value={fmtInt(fjSum(d.current.sanded))}
-                hint={split(d.current.sanded, ths)}
+                hint={fmtM3(fjM3(d.current.sanded))}
               />
               <Kpi
                 bare
                 tone="accent"
                 label="Reste à poncer"
                 value={fmtInt(fjSum(d.current.toSand))}
-                hint={split(d.current.toSand, ths)}
+                hint={fmtM3(fjM3(d.current.toSand))}
               />
               <Kpi
                 bare
                 label={`Produits en ${monthLabel(month).split(" ")[0]}`}
                 value={fmtInt(fjSum(d.totals.produced))}
-                hint={`${d.days.filter((x) => fjSum(x.produced) > 0).length} jours de production`}
+                hint={`${fmtM3(fjM3(d.totals.produced))} · ${plural(productionDays, "jour")}`}
               />
             </KpiStrip>
 
@@ -271,9 +275,9 @@ export default function FingerJointPage() {
               </Button>
             </div>
 
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:items-start">
-              <Recap d={d} ths={ths} />
-              <DailyTable d={d} ths={ths} />
+            <div className="flex flex-col gap-6">
+              <Recap d={d} products={products} />
+              <DailyTable key={month} d={d} products={products} />
             </div>
 
             <Journal
@@ -302,7 +306,7 @@ export default function FingerJointPage() {
         {toDelete?.kind === "INVENTAIRE"
           ? "Le stock repartira de l'inventaire précédent (ou de zéro) et recomptera les saisies depuis."
           : toDelete?.kind === "SORTIE"
-            ? "Les panneaux reviennent au stock poncé."
+            ? "Les pièces reviennent au stock poncé."
             : "La production et le ponçage de cette saisie sont retirés du stock."}
         {removeMut.isError && (
           <div className="mt-3">
@@ -317,75 +321,156 @@ export default function FingerJointPage() {
   );
 }
 
-// ── Récap du mois (feuille RECAP FINGER-JOINT) ──
-
-function Recap({ d, ths }: { d: FingerJointMonthDTO; ths: number[] }) {
-  const rows: { label: string; by: FjBy; strong?: boolean; sub?: boolean; tone?: string }[] = [
-    { label: "Stock départ", by: d.opening.total },
-    { label: "Production", by: d.totals.produced },
-    { label: "Sorties", by: d.totals.out, tone: "text-amber-700" },
-    ...(d.adjustment ? [{ label: "Écart d'inventaire", by: d.adjustment }] : []),
-    { label: "Stock restant", by: d.closing.total, strong: true },
-    { label: "dont poncés", by: d.closing.sanded, sub: true, tone: "text-parc-700" },
-    { label: "reste à poncer", by: d.closing.toSand, sub: true, tone: "text-accent-600" },
-  ];
-  const multi = ths.length > 1;
-  return (
-    <Card pad="sm">
-      <SectionHeading>Récap du mois</SectionHeading>
-      <table className="w-full text-sm">
-        {multi && (
-          <thead>
-            <tr className="text-left text-xs text-brand-500">
-              <th className="py-1 pr-3 font-normal" />
-              {ths.map((t) => (
-                <th key={t} className="py-1 pr-3 text-right font-normal">
-                  {fjThicknessLabel(t)}
-                </th>
-              ))}
-              <th className="py-1 text-right font-normal">Total</th>
-            </tr>
-          </thead>
-        )}
-        <tbody>
-          {rows.map((r) => (
-            <tr
-              key={r.label}
-              className={`border-t border-brand-100 ${
-                r.strong ? "font-semibold text-brand-900" : "text-brand-700"
-              }`}
-            >
-              <td className={`py-1.5 pr-3${r.sub ? " pl-3" : ""}`}>{r.label}</td>
-              {multi &&
-                ths.map((t) => (
-                  <td key={t} className="py-1.5 pr-3 text-right tabular-nums">
-                    {n(r.by[String(t)] ?? 0, r.tone)}
-                  </td>
-                ))}
-              <td className="py-1.5 text-right tabular-nums">{n(fjSum(r.by), r.tone)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {!multi && <p className="mt-2 text-xs text-brand-500">Panneaux {fjThicknessLabel(ths[0])}.</p>}
-      {d.adjustment && (
-        <p className="mt-2 text-xs text-brand-500">
-          Un inventaire tombe dans le mois : l'écart est la différence entre le comptage et le stock
-          calculé.
-        </p>
-      )}
-    </Card>
-  );
-}
-
-// ── Suivi jour par jour (feuille du mois) ──
-
 // Colonne figée à gauche : liseré pour que les chiffres qui défilent dessous
 // ne paraissent pas coupés net (téléphone).
 const FROZEN_EDGE =
   "[&_td:first-child]:shadow-[inset_-1px_0_0_theme(colors.brand.200)] " +
   "[&_th:first-child]:shadow-[inset_-1px_0_0_theme(colors.brand.200)] " +
   "sm:[&_td:first-child]:shadow-none sm:[&_th:first-child]:shadow-none";
+
+// ── Récap du mois par format (feuille RECAP FINGER-JOINT, tableau des formats) ──
+
+type RecapCol = {
+  key: string;
+  label: string;
+  get: (code: string) => number;
+  total: number;
+  /** Colonne de m³ (trois décimales), sinon des pièces. */
+  m3?: boolean;
+  tone?: string;
+};
+
+function Recap({ d, products }: { d: FingerJointMonthDTO; products: string[] }) {
+  const adj = d.adjustment;
+  const cols: RecapCol[] = [
+    {
+      key: "opening",
+      label: "Départ",
+      get: (c) => d.opening.total[c] ?? 0,
+      total: fjSum(d.opening.total),
+    },
+    {
+      key: "produced",
+      label: "Produits",
+      get: (c) => d.totals.produced[c] ?? 0,
+      total: fjSum(d.totals.produced),
+    },
+    {
+      key: "out",
+      label: "Sortis",
+      get: (c) => d.totals.out[c] ?? 0,
+      total: fjSum(d.totals.out),
+      tone: "text-amber-700",
+    },
+    ...(adj ? [{ key: "adj", label: "Écart", get: (c: string) => adj[c] ?? 0, total: fjSum(adj) }] : []),
+    {
+      key: "stock",
+      label: "Stock",
+      get: (c) => d.closing.total[c] ?? 0,
+      total: fjSum(d.closing.total),
+      tone: "font-semibold text-brand-900",
+    },
+    {
+      key: "sanded",
+      label: "dont poncés",
+      get: (c) => d.closing.sanded[c] ?? 0,
+      total: fjSum(d.closing.sanded),
+      tone: "text-parc-700",
+    },
+    {
+      key: "toSand",
+      label: "À poncer",
+      get: (c) => d.closing.toSand[c] ?? 0,
+      total: fjSum(d.closing.toSand),
+      tone: "text-accent-600",
+    },
+    {
+      key: "m3produced",
+      label: "m³ produits",
+      get: (c) => fjM3(only(d.totals.produced, c)),
+      total: fjM3(d.totals.produced),
+      m3: true,
+    },
+    {
+      key: "m3stock",
+      label: "m³ en stock",
+      get: (c) => fjM3(only(d.closing.total, c)),
+      total: fjM3(d.closing.total),
+      m3: true,
+    },
+  ];
+  // Filet avant le premier m³ : les pièces d'un côté, les volumes de l'autre.
+  const firstM3 = cols.findIndex((c) => c.m3);
+  const cell = (c: RecapCol, i: number) =>
+    `py-1.5 pr-3 text-right tabular-nums${i === firstM3 ? " border-l border-brand-100 pl-3" : ""}`;
+
+  return (
+    <Card pad="sm">
+      <SectionHeading>Récap du mois par format</SectionHeading>
+      <TableWrap stickyFirstCol className={FROZEN_EDGE}>
+        <table className="w-full text-sm" style={{ minWidth: `${10 + cols.length * 5.5}rem` }}>
+          <thead>
+            <tr className="whitespace-nowrap text-left text-xs text-brand-500">
+              <th className="py-1 pr-3 font-normal">Format</th>
+              {cols.map((c, i) => (
+                <th
+                  key={c.key}
+                  className={`py-1 pr-3 text-right font-normal${
+                    i === firstM3 ? " border-l border-brand-100 pl-3" : ""
+                  }`}
+                >
+                  {c.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {products.map((code) => {
+              const p = fjProduct(code);
+              return (
+                <tr key={code} className="border-t border-brand-100 text-brand-700">
+                  <td className="whitespace-nowrap py-1.5 pr-3">
+                    <div className="font-medium text-brand-900">{fjProductLabel(code)}</div>
+                    {/* Téléphone : la colonne figée garde la place pour les chiffres. */}
+                    {p && (
+                      <div className="hidden text-xs tabular-nums text-brand-500 sm:block">
+                        {fjDimsLabel(p)} m
+                      </div>
+                    )}
+                  </td>
+                  {cols.map((c, i) => (
+                    <td key={c.key} className={cell(c, i)}>
+                      {c.m3 ? m3(c.get(code)) : n(c.get(code), c.tone)}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+          {products.length > 1 && (
+            <tfoot>
+              <tr className="border-t border-brand-300 font-semibold text-brand-900">
+                <td className="py-1.5 pr-3">Total</td>
+                {cols.map((c, i) => (
+                  <td key={c.key} className={cell(c, i)}>
+                    {c.m3 ? m3(c.total) : n(c.total)}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </TableWrap>
+      <p className="mt-2 text-xs text-brand-500">
+        En pièces, stock au soir du dernier jour saisi. Les m³ se calculent avec les dimensions du
+        format.
+        {adj && " Un inventaire tombe dans le mois : l'écart est la différence entre le comptage et le stock calculé."}
+      </p>
+    </Card>
+  );
+}
+
+// ── Suivi jour par jour (feuille du mois), tous formats ou un seul ──
 
 type DayLike = Pick<FingerJointDayDTO, "produced" | "sandedToday" | "out" | "stock">;
 
@@ -401,93 +486,91 @@ const COLS: Col[] = [
   { key: "toSand", label: "À poncer", get: (x) => x.stock.toSand, tone: "text-accent-600" },
 ];
 
-function DailyTable({ d, ths }: { d: FingerJointMonthDTO; ths: number[] }) {
-  const multi = ths.length > 1;
-  const negative = d.days.some((x) =>
-    ths.some((t) => (x.stock.sanded[String(t)] ?? 0) < 0 || (x.stock.toSand[String(t)] ?? 0) < 0)
+function DailyTable({ d, products }: { d: FingerJointMonthDTO; products: string[] }) {
+  // null = tous les formats (sommes en pièces).
+  const [view, setView] = useState<string | null>(null);
+  const current = view && products.includes(view) ? view : null;
+  const pick = (by: FjBy) => (current ? (by[current] ?? 0) : fjSum(by));
+
+  const negative = products.filter((c) =>
+    d.days.some((x) => (x.stock.sanded[c] ?? 0) < 0 || (x.stock.toSand[c] ?? 0) < 0)
   );
 
   if (d.days.length === 0) {
     return (
       <EmptyState>
         Aucune saisie en {monthLabel(d.month)}. Le stock de départ est celui de la fin du mois
-        précédent : {fmtInt(fjSum(d.opening.total))} panneaux, dont{" "}
-        {fmtInt(fjSum(d.opening.sanded))} poncés.
+        précédent : {plural(fjSum(d.opening.total), "pièce")}, dont{" "}
+        {plural(fjSum(d.opening.sanded), "poncée")}.
       </EmptyState>
     );
   }
 
-  // Une colonne par épaisseur + total quand deux épaisseurs portent ce mois-ci.
-  const cells = (by: FjBy, tone?: string) =>
-    multi
-      ? [...ths.map((t) => n(by[String(t)] ?? 0, tone)), n(fjSum(by), tone)]
-      : [n(fjSum(by), tone)];
-  const span = multi ? ths.length + 1 : 1;
-  // Une ligne : chaque colonne, par épaisseur (+ total) ; `flows` = false sur
-  // la ligne de départ, qui n'a que des états.
-  const row = (x: DayLike, flows: boolean) =>
-    COLS.flatMap((c) =>
-      (c.flow && !flows ? Array<ReactNode>(span).fill(null) : cells(c.get(x), c.tone)).map(
-        (v, i) => (
-          <td key={`${c.key}-${i}`} className="py-1.5 pr-3 text-right tabular-nums">
-            {v}
-          </td>
-        )
+  // Un format : ses jours seulement (mouvement ou inventaire).
+  const days = current
+    ? d.days.filter(
+        (x) => x.inventory || x.produced[current] || x.sandedToday[current] || x.out[current]
       )
-    );
+    : d.days;
+
+  const row = (x: DayLike, flows: boolean) =>
+    COLS.map((c) => (
+      <td key={c.key} className="py-1.5 pr-3 text-right tabular-nums">
+        {c.flow && !flows ? null : n(pick(c.get(x)), c.tone)}
+      </td>
+    ));
 
   return (
-    <div className="min-w-0">
-      {negative && (
+    <section className="min-w-0">
+      <SectionHeading>Jour par jour</SectionHeading>
+      {products.length > 1 && (
+        <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Format affiché">
+          <Chip selected={!current} onClick={() => setView(null)}>
+            Tous les formats
+          </Chip>
+          {products.map((c) => (
+            <Chip key={c} selected={current === c} onClick={() => setView(c)}>
+              {fjProductLabel(c)}
+            </Chip>
+          ))}
+        </div>
+      )}
+      {negative.length > 0 && (
         <Notice tone="warn" className="mb-3">
-          Un stock passe en négatif : plus de panneaux poncés que produits, ou plus de sorties que de
-          panneaux poncés. Vérifier les saisies du jour en rouge, ou saisir un inventaire.
+          Un stock passe en négatif ({negative.map(fjProductLabel).join(", ")}) : plus de pièces
+          poncées que produites, ou plus de sorties que de pièces poncées. Vérifier les saisies du
+          jour en rouge, ou saisir un inventaire.
         </Notice>
       )}
       <Card pad="sm">
         <TableWrap stickyFirstCol className={FROZEN_EDGE}>
-          <table
-            className="w-full text-sm"
-            style={{ minWidth: `${8 + COLS.length * span * 4.5}rem` }}
-          >
+          <table className="w-full text-sm" style={{ minWidth: `${8 + COLS.length * 5}rem` }}>
             <thead>
               <tr className="whitespace-nowrap text-left text-xs text-brand-500">
-                <th className="py-1 pr-3 font-normal" rowSpan={multi ? 2 : 1}>
-                  Jour
-                </th>
+                <th className="py-1 pr-3 font-normal">Jour</th>
                 {COLS.map((c) => (
-                  <th
-                    key={c.key}
-                    colSpan={span}
-                    className={`py-1 pr-3 font-normal ${multi ? "text-center" : "text-right"}`}
-                  >
+                  <th key={c.key} className="py-1 pr-3 text-right font-normal">
                     {c.label}
                   </th>
                 ))}
               </tr>
-              {multi && (
-                <tr className="whitespace-nowrap text-xs text-brand-500">
-                  {COLS.map((c) =>
-                    [...ths.map((t) => fjThicknessLabel(t)), "Total"].map((l) => (
-                      <th key={`${c.key}-${l}`} className="py-1 pr-3 text-right font-normal">
-                        {l}
-                      </th>
-                    ))
-                  )}
-                </tr>
-              )}
             </thead>
             <tbody>
               <tr className="border-t border-brand-100 italic text-brand-600">
                 <td className="whitespace-nowrap py-1.5 pr-3">Départ</td>
                 {row({ ...d.totals, stock: d.opening }, false)}
               </tr>
-              {d.days.map((x) => (
+              {days.map((x) => (
                 <tr
                   key={x.date}
                   className={`border-t border-brand-100 text-brand-700${x.inventory ? " bg-brand-50" : ""}`}
                 >
-                  <td className="whitespace-nowrap py-1.5 pr-3 tabular-nums text-brand-900">
+                  {/* Colonne figée : fond blanc imposé, sauf la teinte d'inventaire. */}
+                  <td
+                    className={`whitespace-nowrap py-1.5 pr-3 tabular-nums text-brand-900${
+                      x.inventory ? " !bg-brand-50" : ""
+                    }`}
+                  >
                     {dayLabel(x.date)}
                     {x.inventory && (
                       <Badge tone="info" className="ml-2">
@@ -509,9 +592,14 @@ function DailyTable({ d, ths }: { d: FingerJointMonthDTO; ths: number[] }) {
         </TableWrap>
       </Card>
       <p className="mt-2 text-xs text-brand-500">
-        Stock au soir de chaque jour. Une sortie part du stock poncé : le reste à poncer ne bouge pas.
+        {current
+          ? `${fjProductLabel(current)}, stock au soir de chaque jour.`
+          : products.length > 1
+            ? "Tous formats confondus, en pièces ; stock au soir de chaque jour."
+            : "Stock au soir de chaque jour."}{" "}
+        Une sortie part du stock poncé : le reste à poncer ne bouge pas.
       </p>
-    </div>
+    </section>
   );
 }
 
@@ -524,18 +612,25 @@ const KIND_TONE: Record<FingerJointKind, "info" | "amber" | "parc"> = {
 };
 
 function linesSummary(m: FingerJointMovementDTO) {
+  if (m.kind === "INVENTAIRE") {
+    // Un inventaire porte tous les formats : seuls les non nuls se lisent.
+    const counted = m.lines.filter((l) => l.count || l.sanded);
+    const parts = counted.map(
+      (l) =>
+        `${fjProductLabel(l.product)} : ${plural(l.count, "compté")}, dont ${plural(l.sanded, "poncé")}`
+    );
+    if (!parts.length) return "Tout à 0";
+    return [...parts, "autres formats à 0"].join(" · ");
+  }
   return m.lines
     .map((l) => {
-      const th = fjThicknessLabel(l.thicknessMm);
-      if (m.kind === "PRODUCTION") {
-        const parts = [
-          l.count ? `${fmtInt(l.count)} produits` : null,
-          l.sanded ? `${fmtInt(l.sanded)} poncés` : null,
-        ];
-        return `${th} : ${parts.filter(Boolean).join(", ")}`;
-      }
-      if (m.kind === "SORTIE") return `${th} : ${fmtInt(l.count)} panneaux`;
-      return `${th} : ${fmtInt(l.count)} comptés, dont ${fmtInt(l.sanded)} poncés`;
+      const label = fjProductLabel(l.product);
+      if (m.kind === "SORTIE") return `${label} : ${fmtInt(l.count)}`;
+      const parts = [
+        l.count ? plural(l.count, "produit") : null,
+        l.sanded ? plural(l.sanded, "poncé") : null,
+      ];
+      return `${label} : ${parts.filter(Boolean).join(", ")}`;
     })
     .join(" · ");
 }
@@ -601,22 +696,24 @@ const FORM_TEXT: Record<FingerJointKind, FormText> = {
   PRODUCTION: {
     title: "Journée de production",
     count: "Produits",
-    sanded: "Entièrement poncés",
+    sanded: "Poncés",
     save: "Enregistrer la journée",
   },
   SORTIE: {
-    title: "Sortie de panneaux",
-    count: "Panneaux sortis",
+    title: "Sortie",
+    count: "Sortis",
     sanded: "",
     save: "Enregistrer la sortie",
   },
   INVENTAIRE: {
-    title: "Inventaire des panneaux",
-    count: "Panneaux comptés",
+    title: "Inventaire",
+    count: "Comptés",
     sanded: "dont poncés",
     save: "Enregistrer l'inventaire",
   },
 };
+
+const FAMILIES: FjFamily[] = ["PANNEAU", "PORTE"];
 
 const toInt = (s: string) => (s.trim() === "" ? 0 : Number(s));
 const validInt = (s: string) => s.trim() === "" || /^\d{1,6}$/.test(s.trim());
@@ -636,7 +733,7 @@ function EntryForm({
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
   const [counts, setCounts] = useState<Counts>(() =>
-    Object.fromEntries(FJ_THICKNESSES_MM.map((t) => [String(t), { count: "", sanded: "" }]))
+    Object.fromEntries(FJ_PRODUCTS.map((p) => [p.code, { count: "", sanded: "" }]))
   );
   const [error, setError] = useState<string | null>(null);
 
@@ -646,19 +743,20 @@ function EntryForm({
     onError: (e: Error) => setError(e.message),
   });
 
-  const lines = FJ_THICKNESSES_MM.map((t) => ({
-    thicknessMm: t,
-    count: toInt(counts[String(t)].count),
-    sanded: kind === "SORTIE" ? 0 : toInt(counts[String(t)].sanded),
+  const two = kind !== "SORTIE";
+  const lines = FJ_PRODUCTS.map((p) => ({
+    product: p.code,
+    count: toInt(counts[p.code].count),
+    sanded: two ? toInt(counts[p.code].sanded) : 0,
   }));
-  // Inventaire : plus de poncés que de panneaux comptés est refusé par l'API.
-  const allValid =
-    FJ_THICKNESSES_MM.every(
-      (t) => validInt(counts[String(t)].count) && validInt(counts[String(t)].sanded)
-    ) && (kind !== "INVENTAIRE" || lines.every((l) => l.sanded <= l.count));
+  const typed = FJ_PRODUCTS.every(
+    (p) => validInt(counts[p.code].count) && validInt(counts[p.code].sanded)
+  );
+  // Inventaire : plus de poncés que de comptés est refusé par l'API.
+  const allValid = typed && (kind !== "INVENTAIRE" || lines.every((l) => l.sanded <= l.count));
   const anything =
     kind === "INVENTAIRE"
-      ? FJ_THICKNESSES_MM.some((t) => counts[String(t)].count.trim() !== "")
+      ? FJ_PRODUCTS.some((p) => counts[p.code].count.trim() !== "")
       : lines.some((l) => l.count > 0 || l.sanded > 0);
 
   // Avertissements non bloquants (le terrain peut être en avance sur la saisie).
@@ -666,23 +764,23 @@ function EntryForm({
     const w: string[] = [];
     const cur = data.current;
     for (const l of lines) {
-      const k = String(l.thicknessMm);
-      const th = fjThicknessLabel(l.thicknessMm);
-      const toSand = (cur.toSand[k] ?? 0) + l.count;
+      const label = fjProductLabel(l.product);
+      const toSand = (cur.toSand[l.product] ?? 0) + l.count;
+      const sanded = cur.sanded[l.product] ?? 0;
       if (kind === "PRODUCTION" && l.sanded > toSand) {
         w.push(
-          `${th} : ${fmtInt(l.sanded)} poncés pour ${fmtInt(toSand)} à poncer — ` +
+          `${label} : ${fmtInt(l.sanded)} poncés pour ${fmtInt(toSand)} à poncer — ` +
             "le reste à poncer passera en négatif."
         );
       }
-      if (kind === "SORTIE" && l.count > (cur.sanded[k] ?? 0)) {
+      if (kind === "SORTIE" && l.count > sanded) {
         w.push(
-          `${th} : ${fmtInt(l.count)} sortis pour ${fmtInt(cur.sanded[k] ?? 0)} poncés en stock — ` +
+          `${label} : ${fmtInt(l.count)} sortis pour ${fmtInt(sanded)} poncés en stock — ` +
             "le stock poncé passera en négatif."
         );
       }
       if (kind === "INVENTAIRE" && l.sanded > l.count) {
-        w.push(`${th} : plus de poncés que de panneaux comptés.`);
+        w.push(`${label} : plus de poncés que de comptés.`);
       }
     }
     if (kind === "PRODUCTION") {
@@ -697,8 +795,8 @@ function EntryForm({
     return w;
   })();
 
-  function set(t: number, field: "count" | "sanded", v: string) {
-    setCounts((c) => ({ ...c, [String(t)]: { ...c[String(t)], [field]: v } }));
+  function set(code: string, field: "count" | "sanded", v: string) {
+    setCounts((c) => ({ ...c, [code]: { ...c[code], [field]: v } }));
   }
 
   function save() {
@@ -712,7 +810,41 @@ function EntryForm({
     });
   }
 
+  /** Repère sous le format : ce que le stock en dit aujourd'hui. */
+  function stockHint(code: string): string | null {
+    const cur = data.current;
+    if (kind === "SORTIE") {
+      const s = cur.sanded[code] ?? 0;
+      return s ? `${fmtInt(s)} poncé${s > 1 ? "s" : ""} en stock` : null;
+    }
+    if (kind === "PRODUCTION") {
+      const t = cur.toSand[code] ?? 0;
+      return t ? `${fmtInt(t)} à poncer` : null;
+    }
+    const t = cur.total[code] ?? 0;
+    return t ? `calculé : ${fmtInt(t)}` : null;
+  }
+
   const txt = FORM_TEXT[kind];
+  const grid = two
+    ? "grid-cols-[minmax(0,1fr)_5.5rem_5.5rem]"
+    : "grid-cols-[minmax(0,1fr)_7rem]";
+
+  const numInput = (code: string, field: "count" | "sanded", label: string) => {
+    const v = counts[code][field];
+    const ok = validInt(v);
+    return (
+      <Input
+        inputMode="numeric"
+        value={v}
+        onChange={(e) => set(code, field, e.target.value)}
+        placeholder="0"
+        aria-label={`${fjProductLabel(code)} : ${label}`}
+        aria-invalid={!ok || undefined}
+        className={`text-right tabular-nums${ok ? "" : ` ${inputErrorCls}`}`}
+      />
+    );
+  };
 
   return (
     <Card className="mb-6">
@@ -721,7 +853,7 @@ function EntryForm({
         <Notice tone="warn" className="mb-3">
           L'inventaire remplace le stock calculé. C'est un comptage de fin de journée : il contient
           déjà la production, le ponçage et les sorties de sa date, et seules les saisies du lendemain
-          ou après s'y ajoutent. Compter toutes les épaisseurs.
+          ou après s'y ajoutent. Compter tous les formats : un format laissé vide compte pour 0.
         </Notice>
       )}
       {kind === "SORTIE" && (
@@ -729,8 +861,9 @@ function EntryForm({
       )}
       {kind === "PRODUCTION" && (
         <p className="mb-3 text-sm text-brand-600">
-          Panneaux sortis de la presse ce jour-là, et panneaux entièrement poncés (même produits un
-          autre jour). Un jour de ponçage seul : laisser « Produits » vide.
+          Pièces sorties de la presse ce jour-là, et pièces entièrement poncées (même produites un
+          autre jour). Porte 63 : compter les portes une fois la grande planche coupée. Un jour de
+          ponçage seul : laisser « Produits » vide.
         </p>
       )}
 
@@ -748,40 +881,45 @@ function EntryForm({
         </Field>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {FJ_THICKNESSES_MM.map((t) => {
-          const c = counts[String(t)];
-          return (
-            <fieldset key={t} className="rounded-lg bg-brand-50 p-3 ring-1 ring-inset ring-brand-100">
-              <legend className="sr-only">{fjThicknessLabel(t)}</legend>
-              <div className="mb-2 text-sm font-semibold text-brand-900">{fjThicknessLabel(t)}</div>
-              <div className={`grid gap-3 ${kind === "SORTIE" ? "grid-cols-1" : "grid-cols-2"}`}>
-                <Field label={txt.count} error={validInt(c.count) ? undefined : "Nombre entier"}>
-                  <Input
-                    inputMode="numeric"
-                    value={c.count}
-                    onChange={(e) => set(t, "count", e.target.value)}
-                    placeholder="0"
-                    className="text-right tabular-nums"
-                  />
-                </Field>
-                {kind !== "SORTIE" && (
-                  <Field label={txt.sanded} error={validInt(c.sanded) ? undefined : "Nombre entier"}>
-                    <Input
-                      inputMode="numeric"
-                      value={c.sanded}
-                      onChange={(e) => set(t, "sanded", e.target.value)}
-                      placeholder="0"
-                      className="text-right tabular-nums"
-                    />
-                  </Field>
-                )}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        {FAMILIES.map((f) => (
+          <fieldset key={f} className="rounded-lg bg-brand-50 p-3 ring-1 ring-inset ring-brand-100">
+            <legend className="sr-only">{FJ_FAMILY_LABELS[f]}</legend>
+            <div className={`grid ${grid} items-center gap-x-2 gap-y-2`}>
+              <div className="text-sm font-semibold text-brand-900" aria-hidden>
+                {FJ_FAMILY_LABELS[f]}
               </div>
-            </fieldset>
-          );
-        })}
+              <div className="text-right text-xs text-brand-500" aria-hidden>
+                {txt.count}
+              </div>
+              {two && (
+                <div className="text-right text-xs text-brand-500" aria-hidden>
+                  {txt.sanded}
+                </div>
+              )}
+              {FJ_PRODUCTS.filter((p) => p.family === f).map((p) => {
+                const hint = stockHint(p.code);
+                return (
+                  <Fragment key={p.code}>
+                    <div className="min-w-0">
+                      <div className="text-sm text-brand-900">{p.label}</div>
+                      {hint && <div className="text-xs text-brand-500">{hint}</div>}
+                    </div>
+                    {numInput(p.code, "count", txt.count)}
+                    {two && numInput(p.code, "sanded", txt.sanded)}
+                  </Fragment>
+                );
+              })}
+            </div>
+          </fieldset>
+        ))}
       </div>
 
+      {!typed && (
+        <div className="mt-3">
+          <FormError>Nombres entiers seulement.</FormError>
+        </div>
+      )}
       {warnings.length > 0 && (
         <Notice tone="warn" className="mt-3">
           {warnings.map((w) => (
