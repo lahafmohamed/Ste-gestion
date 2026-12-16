@@ -825,7 +825,7 @@ function IbeCard() {
 
   const card = (children: ReactNode) => (
     <ParcCard
-      to="/comptes"
+      to="/comptes?compte=IBRAHIM"
       icon={<IconLedger {...ICON} />}
       title="Compte IBE"
       subtitle="Cubage et sous-cubage"
