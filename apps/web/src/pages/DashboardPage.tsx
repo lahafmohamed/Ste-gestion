@@ -2,19 +2,32 @@ import { useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
+  FJ_FAMILY_LABELS,
+  FJ_PRODUCTS,
+  fjM3,
+  fjSum,
   suiviColumnIndex,
   suiviColumnLabel,
   type ContainerDTO,
   type ContractDTO,
   type ContractOverviewDTO,
+  type FjBy,
+  type FjFamily,
   type ParcOverviewDTO,
   type ParcQueueTruckDTO,
   type ParcTruckDTO,
   type SizeGroup,
 } from "@ste/shared";
-import { containersApi, contractsApi, dashboardApi, expensesApi, stockApi } from "../lib/api";
+import {
+  containersApi,
+  contractsApi,
+  dashboardApi,
+  expensesApi,
+  fingerJointApi,
+  stockApi,
+} from "../lib/api";
 import { useCan } from "../lib/auth";
-import { fmtDec3, fmtFcfa, fmtInt, fmtM3, fmtPct } from "../lib/format";
+import { fmtDec3, fmtFcfa, fmtInt, fmtM3, fmtPct, todayISO } from "../lib/format";
 import { truckLabel } from "../lib/trucks";
 import { rememberSelectedContract } from "../hooks/useSelectedContract";
 import { PageHeader } from "../components/Layout";
@@ -29,6 +42,7 @@ import {
   IconCheck,
   IconChevronRight,
   IconContract,
+  IconFingerJoint,
   IconLedger,
   IconLogs,
   IconSaw,
@@ -37,11 +51,12 @@ import {
 import CloseContractButton from "../components/CloseContractButton";
 import { accountOf } from "../components/ExpenseAccounts";
 
-// Tableau de bord — huit cartes en deux rangées de quatre. En haut, le
-// chemin du bois : en brousse, sur parc, non cubés, à scier. En bas, ce qui
-// en sort et ce qui se doit : stock d'avivés, compte IBE, contrats en cours
-// et terminés (à clôturer). Dessous, le détail : stock par taille et file
-// du parc. Chaque carte ouvre la page qui permet d'agir dessus.
+// Tableau de bord — neuf cartes sur quatre colonnes. En haut, le chemin du
+// bois : en brousse, sur parc, non cubés, à scier. Dessous, ce qui en sort
+// et ce qui se doit : stock d'avivés, finger joint, compte IBE, contrats en
+// cours ; les contrats terminés (à clôturer) passent sur une troisième
+// rangée. Puis le détail : stock par taille et file du parc. Chaque carte
+// ouvre la page qui permet d'agir dessus.
 
 const FOCUS =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-500";
@@ -752,9 +767,10 @@ function StockCard({ className }: { className?: string }) {
   );
 }
 
-// Deux rangées de quatre cartes de même taille. Rangée 1, le chemin du bois
+// Cartes de même taille sur quatre colonnes. Rangée 1, le chemin du bois
 // (liseré par étape) : brousse, parc, cubage, scie. Rangée 2, ce qui en
-// sort et ce qui se doit : stock, compte IBE, contrats en cours, terminés.
+// sort et ce qui se doit : stock, finger joint, compte IBE, contrats en
+// cours. Les contrats terminés descendent en rangée 3.
 // Quatre colonnes dès ~1360 px (une carte garde ~20rem) ; deux en dessous.
 const DASH_GRID = "grid gap-4 md:grid-cols-2 dash:grid-cols-4";
 
@@ -782,6 +798,102 @@ function CardSkeleton() {
       <SkeletonLine className="mt-4 w-full" />
       <SkeletonLine className="mt-2 w-2/3" />
     </div>
+  );
+}
+
+// ── Finger joint ───────────────────────────────────────────────────────
+// Panneaux et portes aboutés, stock à part des avivés. On compte des pièces
+// par format ; le volume se déduit des dimensions du format.
+
+/** Au-delà, la carte dépasserait ses voisines : le détail passe par famille. */
+const FJ_MAX_ROWS = 4;
+
+const FJ_FAMILIES: readonly FjFamily[] = ["PANNEAU", "PORTE"];
+
+/** Pièces d'une seule famille (panneaux ou portes). */
+function fjOfFamily(by: FjBy, family: FjFamily): FjBy {
+  const out: FjBy = {};
+  for (const p of FJ_PRODUCTS) if (p.family === family) out[p.code] = by[p.code] ?? 0;
+  return out;
+}
+
+function FingerJointCard({ className }: { className?: string }) {
+  // Mois en cours — même clé que la page Finger joint : le cache est partagé.
+  const month = todayISO().slice(0, 7);
+  const q = useQuery({
+    queryKey: ["fingerjoint", month],
+    queryFn: () => fingerJointApi.month(month),
+  });
+  const d = q.data;
+
+  const t = useMemo(() => {
+    if (!d) return null;
+    const stock = d.current.total;
+    const pieces = fjSum(stock);
+    const byFormat = FJ_PRODUCTS.filter((p) => (stock[p.code] ?? 0) > 0).map((p) => ({
+      key: p.code,
+      label: p.label,
+      pieces: stock[p.code] ?? 0,
+      m3: fjM3({ [p.code]: stock[p.code] ?? 0 }),
+    }));
+    const byFamily = FJ_FAMILIES.map((f) => {
+      const by = fjOfFamily(stock, f);
+      return { key: f, label: FJ_FAMILY_LABELS[f], pieces: fjSum(by), m3: fjM3(by) };
+    });
+    return {
+      pieces,
+      m3: fjM3(stock),
+      toSand: fjSum(d.current.toSand),
+      rows: byFormat.length > FJ_MAX_ROWS ? byFamily : byFormat,
+      produced: fjSum(d.totals.produced),
+      producedM3: fjM3(d.totals.produced),
+      out: fjSum(d.totals.out),
+      outM3: fjM3(d.totals.out),
+    };
+  }, [d]);
+
+  return (
+    <ParcCard
+      to="/finger-joint"
+      icon={<IconFingerJoint {...ICON} />}
+      title="Finger joint"
+      subtitle="Panneaux et portes aboutés"
+      className={className}
+    >
+      {q.isError ? (
+        <DetailNote>Finger joint indisponible pour l'instant.</DetailNote>
+      ) : !t ? (
+        <CardSkeleton />
+      ) : (
+        <>
+          <Figures>
+            <Figure value={fmtDec3(t.m3)} unit="m³" label={plural(t.pieces, "pièce")} />
+            <Figure value={t.toSand} label="à poncer" divided />
+          </Figures>
+          {t.rows.length === 0 ? (
+            <DetailNote>Aucune pièce en stock.</DetailNote>
+          ) : (
+            <DetailRows>
+              {t.rows.map((r) => (
+                <DetailRow key={r.key} label={r.label} value={r.pieces} sub={fmtM3(r.m3)} />
+              ))}
+            </DetailRows>
+          )}
+          <CardFoot>
+            <FootItem
+              label="Produit ce mois"
+              value={plural(t.produced, "pièce")}
+              hint={fmtM3(t.producedM3)}
+            />
+            <FootItem
+              label="Sorti ce mois"
+              value={t.out > 0 ? plural(t.out, "pièce") : "—"}
+              hint={t.out > 0 ? fmtM3(t.outM3) : undefined}
+            />
+          </CardFoot>
+        </>
+      )}
+    </ParcCard>
   );
 }
 
@@ -1651,8 +1763,9 @@ export default function DashboardPage() {
             <SkeletonCards n={4} />
           )}
 
-          {/* Rangée 2 — ce qui en sort et ce qui se doit. */}
+          {/* Rangée 2 — ce qui en sort et ce qui se doit ; les terminés en rangée 3. */}
           {can("stock.view") && <StockCard />}
+          {can("fingerjoint.view") && <FingerJointCard />}
           {can("finances.view") && <IbeCard />}
           <RunningContractsCard quota={quota} />
           <DoneContractsCard quota={quota} />
