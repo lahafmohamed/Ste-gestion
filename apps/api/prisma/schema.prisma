@@ -47,6 +47,8 @@ model User {
   expenseBonuses  ExpenseBonus[]
   stockMovements  StockMovement[]
   fingerJointMovements FingerJointMovement[]
+  cashMovements   MenuiserieCashMovement[]
+  officeExpenses  OfficeExpense[]
 
   @@map("user")
 }
@@ -271,6 +273,55 @@ model ExpenseBonus {
 
   @@index([contractId, key])
   @@map("expense_bonus")
+}
+
+enum CashMovementKind {
+  /// Approvisionnement : le bureau remet de l'argent à l'atelier.
+  IN
+  /// Dépense de l'atelier, sortie de la caisse.
+  OUT
+}
+
+// Caisse de la menuiserie : approvisionnements du bureau (IN) et dépenses de
+// l'atelier (OUT). Montant toujours positif, le sens est dans `kind`. Le solde
+// n'est PAS stocké : Σ IN − Σ OUT, calculé par l'API — supprimer un mouvement
+// rétablit le solde. Hors contrat : rien à voir avec ContractExpense.
+model MenuiserieCashMovement {
+  id          String           @id @default(cuid())
+  kind        CashMovementKind
+  amount      Decimal          @db.Decimal(18, 2)
+  label       String
+  note        String?
+  movedAt     DateTime         @map("moved_at")
+  /// Mode de remise des fonds — approvisionnement seulement.
+  method      PaymentMethod?
+  createdById String?          @map("created_by_id")
+  createdBy   User?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  @@index([movedAt])
+  @@map("menuiserie_cash_movement")
+}
+
+// Dépenses du bureau hors contrat : frais généraux (carburant, loyer,
+// fournitures…) qu'aucun contrat ne porte. Réglées à la saisie, sans bon.
+model OfficeExpense {
+  id          String        @id @default(cuid())
+  label       String
+  /// Texte libre ; l'écran propose OFFICE_EXPENSE_CATEGORIES (packages/shared).
+  category    String?
+  amount      Decimal       @db.Decimal(18, 2)
+  note        String?
+  expenseDate DateTime      @map("expense_date")
+  method      PaymentMethod
+  /// N° de chèque, de virement, de reçu…
+  reference   String?
+  createdById String?       @map("created_by_id")
+  createdBy   User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  @@index([expenseDate])
+  @@map("office_expense")
 }
 
 enum MeasurementContext {

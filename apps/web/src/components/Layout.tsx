@@ -142,13 +142,14 @@ const NAV: NavItem[] = (
     },
     // Dépenses de tous les contrats : on règle par lot, d'un seul écran.
     // `depenses.view` seul (Visiteur) : la même liste, sans montants.
+    // `caisse.view` seul (menuisier) : l'onglet Caisse menuiserie seulement.
     {
       to: "/depenses",
       label: "Dépenses",
       Icon: IconLedger,
       end: false,
       group: "finances",
-      anyPerm: ["finances.view", "depenses.view"],
+      anyPerm: ["finances.view", "depenses.view", "caisse.view"],
     },
     // Ce qu'on doit à chaque compte (SODEFOR, Ibrahim…), tous contrats.
     {

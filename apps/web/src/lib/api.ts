@@ -15,6 +15,10 @@ import type {
   ContractExpenseCreateInput,
   ContractExpenseDTO,
   ContractExpensesDTO,
+  CaisseDTO,
+  CashMovementCreateInput,
+  OfficeExpenseCreateInput,
+  OfficeExpensesDTO,
   ExpenseBonusCreateInput,
   ExpenseItemDTO,
   ExpenseRowDTO,
@@ -316,6 +320,22 @@ export const expensesApi = {
 };
 
 /** Bons de paiement : un contrat, plusieurs de ses dépenses réglées d'un coup. */
+/** Caisse de la menuiserie : solde, approvisionnements du bureau, dépenses de l'atelier. */
+export const caisseApi = {
+  get: (month?: string) => req<CaisseDTO>("/caisse" + qs({ month })),
+  createMovement: (data: CashMovementCreateInput) =>
+    req<{ id: string }>("/caisse/movements", { method: "POST", body: JSON.stringify(data) }),
+  deleteMovement: (id: string) => req<void>(`/caisse/movements/${id}`, { method: "DELETE" }),
+};
+
+/** Dépenses du bureau hors contrat (frais généraux). */
+export const officeExpensesApi = {
+  list: (month?: string) => req<OfficeExpensesDTO>("/office-expenses" + qs({ month })),
+  create: (data: OfficeExpenseCreateInput) =>
+    req<{ id: string }>("/office-expenses", { method: "POST", body: JSON.stringify(data) }),
+  remove: (id: string) => req<void>(`/office-expenses/${id}`, { method: "DELETE" }),
+};
+
 export const vouchersApi = {
   list: () => req<PaymentVoucherDTO[]>("/payment-vouchers"),
   create: (data: PaymentVoucherCreateInput) =>

@@ -1125,6 +1125,128 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   CREDIT: "Report d'avance",
 };
 
+// ── Caisse de la menuiserie ───────────────────────────────────────────
+// L'atelier de menuiserie tient une caisse : le bureau l'approvisionne (IN),
+// chaque dépense de l'atelier en sort (OUT). Le solde n'est jamais stocké :
+// Σ approvisionnements − Σ dépenses, recalculé par l'API — supprimer un
+// mouvement rétablit donc le solde tout seul. Une dépense qui dépasse le solde
+// est acceptée (elle a eu lieu : l'atelier ne doit pas être bloqué), le solde
+// passe en négatif et l'écran le signale.
+
+export const CASH_MOVEMENT_KINDS = ["IN", "OUT"] as const;
+export type CashMovementKind = (typeof CASH_MOVEMENT_KINDS)[number];
+export const CASH_MOVEMENT_KIND_LABELS: Record<CashMovementKind, string> = {
+  IN: "Approvisionnement",
+  OUT: "Dépense",
+};
+
+/** Montant strictement positif (le sens est porté par le type du mouvement). */
+const positiveAmount = decimalString.refine((v) => Number(v) > 0, "Montant requis");
+
+/** Mois AAAA-MM (filtre des listes caisse et bureau). */
+export function isMonthKey(m: string): boolean {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+}
+
+export const cashMovementCreateSchema = z
+  .object({
+    kind: z.enum(CASH_MOVEMENT_KINDS),
+    /** Requis pour une dépense ; un approvisionnement s'en passe. */
+    label: z.string().trim().max(120).optional(),
+    amount: positiveAmount,
+    note: z.string().trim().max(300).optional(),
+    movedAt: z.coerce.date(),
+    /** Mode de remise des fonds — approvisionnement seulement. */
+    method: z.enum(PAYMENT_METHODS).optional(),
+  })
+  .refine((d) => d.kind === "IN" || !!d.label, {
+    message: "Libellé requis",
+    path: ["label"],
+  });
+export type CashMovementCreateInput = z.infer<typeof cashMovementCreateSchema>;
+
+export type CashMovementDTO = {
+  id: string;
+  kind: CashMovementKind;
+  label: string;
+  /** Toujours positif ; `kind` donne le sens. */
+  amount: string;
+  note: string | null;
+  movedAt: string;
+  method: PaymentMethod | null;
+  /** Solde de la caisse après ce mouvement (cumul depuis l'origine). */
+  balanceAfter: string;
+  createdBy: string | null;
+  createdAt: string;
+};
+
+export type CaisseDTO = {
+  /** Mois affiché (AAAA-MM) ; null = toutes les périodes. */
+  month: string | null;
+  /** Mois ayant des mouvements, du plus récent au plus ancien. */
+  months: string[];
+  /** Solde actuel de la caisse, toutes périodes — indépendant du filtre. */
+  balance: string;
+  /** Solde à l'ouverture de la période affichée (0 sans filtre). */
+  opening: string;
+  /** Approvisionnements et dépenses de la période affichée. */
+  totalIn: string;
+  totalOut: string;
+  /** Mouvements de la période, du plus récent au plus ancien. */
+  movements: CashMovementDTO[];
+};
+
+// ── Dépenses du bureau, hors contrat ──────────────────────────────────
+// Frais généraux qui ne se rattachent à aucun contrat (carburant, loyer,
+// fournitures…), saisis au bureau. Réglées à la saisie : pas de bon.
+
+/** Catégories proposées ; le champ reste un texte libre en base. */
+export const OFFICE_EXPENSE_CATEGORIES = [
+  "Carburant",
+  "Loyer",
+  "Électricité / eau",
+  "Téléphone / internet",
+  "Fournitures",
+  "Entretien / réparation",
+  "Transport",
+  "Salaires / primes",
+  "Divers",
+] as const;
+
+export const officeExpenseCreateSchema = z.object({
+  label: z.string().trim().min(1, "Libellé requis").max(120),
+  category: z.string().trim().max(60).optional(),
+  amount: positiveAmount,
+  note: z.string().trim().max(300).optional(),
+  expenseDate: z.coerce.date(),
+  method: z.enum(PAYMENT_METHODS),
+  reference: z.string().trim().max(60).optional(),
+});
+export type OfficeExpenseCreateInput = z.infer<typeof officeExpenseCreateSchema>;
+
+export type OfficeExpenseDTO = {
+  id: string;
+  label: string;
+  category: string | null;
+  amount: string;
+  note: string | null;
+  expenseDate: string;
+  method: PaymentMethod;
+  reference: string | null;
+  createdBy: string | null;
+  createdAt: string;
+};
+
+export type OfficeExpensesDTO = {
+  /** Mois affiché (AAAA-MM) ; null = toutes les périodes. */
+  month: string | null;
+  months: string[];
+  /** Total de la période affichée. */
+  total: string;
+  /** Dépenses de la période, de la plus récente à la plus ancienne. */
+  expenses: OfficeExpenseDTO[];
+};
+
 /**
  * Report d'un trop-payé : un contrat où le compte « nous doit » (payé au-delà)
  * vers un contrat où « on lui doit », même poste. Crée un bon CREDIT.

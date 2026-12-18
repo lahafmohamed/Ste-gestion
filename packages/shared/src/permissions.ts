@@ -130,6 +130,16 @@ export const PERMISSION_MODULES: readonly PermissionModule[] = [
     actionLabels: { view: "Voir la liste, sans montants" },
   },
   {
+    key: "caisse",
+    label: "Caisse menuiserie",
+    hint: "Caisse de l'atelier de menuiserie (page Dépenses) : solde, dépenses de l'atelier, approvisionnements du bureau. Montants en FCFA visibles. « Saisir » couvre les dépenses de l'atelier ; approvisionner la caisse demande en plus Finances « Modifier ».",
+    actions: ["view", "edit"],
+    actionLabels: {
+      view: "Voir le solde et les mouvements",
+      edit: "Saisir / supprimer une dépense de l'atelier",
+    },
+  },
+  {
     key: "camions",
     label: "Camions",
     hint: "Référentiel du parc de camions (immatriculation, transporteur, chauffeur).",
@@ -193,6 +203,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<
     ...mod("ventes", "view"),
     ...full("compta"),
     ...full("finances"),
+    // Caisse de la menuiserie : le bureau l'approvisionne et la suit. Aucun
+    // autre rôle ne l'a par défaut (argent) — on l'ajoute au compte du
+    // menuisier depuis l'écran Utilisateurs.
+    ...full("caisse"),
     ...full("camions"),
     ...full("rapport"),
   ],

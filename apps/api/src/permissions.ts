@@ -41,6 +41,9 @@ const RULES: Rule[] = [
   { method: "GET", pattern: /^\/expense-items$/, permission: "depenses.view" },
   { method: "GET", pattern: /^\/expense-ledger$/, permission: "finances.view" },
   { method: "GET", pattern: /^\/payment-vouchers$/, permission: "finances.view" },
+  // Caisse de la menuiserie et dépenses du bureau hors contrat : des FCFA.
+  { method: "GET", pattern: /^\/caisse$/, permission: "caisse.view" },
+  { method: "GET", pattern: /^\/office-expenses$/, permission: "finances.view" },
   { method: "GET", pattern: /^\/parties(\/|$)/, permission: "compta.view" },
   { method: "GET", pattern: /^\/account-entries(\/|$)/, permission: "compta.view" },
   { method: "GET", pattern: /^\/sales(\/|$)/, permission: "ventes.view" },
@@ -156,6 +159,23 @@ const RULES: Rule[] = [
   {
     method: "DELETE",
     pattern: new RegExp(`^/contract-expenses/${ID}$`),
+    permission: "finances.edit",
+  },
+
+  // Caisse de la menuiserie : `caisse.edit` pour une dépense de l'atelier ; un
+  // approvisionnement (type dans le corps ou en base) demande en plus
+  // `finances.edit`, vérifié dans la route.
+  { method: "POST", pattern: /^\/caisse\/movements$/, permission: "caisse.edit" },
+  {
+    method: "DELETE",
+    pattern: new RegExp(`^/caisse/movements/${ID}$`),
+    permission: "caisse.edit",
+  },
+  // Dépenses du bureau hors contrat — module Finances.
+  { method: "POST", pattern: /^\/office-expenses$/, permission: "finances.edit" },
+  {
+    method: "DELETE",
+    pattern: new RegExp(`^/office-expenses/${ID}$`),
     permission: "finances.edit",
   },
 

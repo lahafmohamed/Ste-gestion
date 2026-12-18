@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { ExpenseItemDTO } from "@ste/shared";
@@ -61,7 +61,9 @@ function Status({ r }: { r: ExpenseItemDTO }) {
   }
 }
 
-export default function ExpenseItemsView() {
+// `tabsRow` : rangée d'onglets de la page Dépenses, quand le compte a aussi la
+// caisse de la menuiserie.
+export default function ExpenseItemsView({ tabsRow }: { tabsRow?: ReactNode } = {}) {
   const [filter, setFilter] = useState<Filter>("due");
   const [contractId, setContractId] = useState("");
 
@@ -94,6 +96,7 @@ export default function ExpenseItemsView() {
     <>
       <PageHeader title="Dépenses" subtitle="Dépenses de tous les contrats, réglées ou non." />
       <div className="mx-auto max-w-page-wide px-4 py-6 short:py-3">
+        {tabsRow && <div className="mb-4">{tabsRow}</div>}
         {q.isLoading ? (
           <SkeletonList count={3} lines={4} />
         ) : q.isError ? (

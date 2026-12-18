@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -21,8 +21,10 @@ import { SkeletonList } from "../components/ui/Skeleton";
 import { Td, Th } from "../components/ui/Table";
 import Tabs from "../components/ui/Tabs";
 import { IconCheck, IconPlus } from "../components/icons";
+import CaissePanel from "../components/CaissePanel";
 import { fmtDate, parseAmount } from "../components/ExpenseAccounts";
 import ExpenseItemsView from "../components/ExpenseItemsView";
+import OfficeExpensesPanel from "../components/OfficeExpensesPanel";
 import { expensesApi, vouchersApi } from "../lib/api";
 import { useCan } from "../lib/auth";
 import { fmtFcfa, normalizeDecimal, todayISO } from "../lib/format";
@@ -36,9 +38,15 @@ import { fmtFcfa, normalizeDecimal, todayISO } from "../lib/format";
 // Les comptes (solde par poste, tous contrats) vivent sur la page Comptes ;
 // elle renvoie ici par `?payer=<contrat>` (formulaire de bon ouvert) et
 // `?vue=bons`.
+//
+// Deux autres familles, hors contrat, ont chacune leur onglet (2026-12-18) :
+// la caisse de la menuiserie (`caisse.view`, `?vue=caisse` — CaissePanel) et
+// les dépenses du bureau (`finances.view`, `?vue=bureau` — OfficeExpensesPanel).
+// Les onglets suivent les droits : un compte qui n'a que la caisse (le
+// menuisier) ne voit qu'elle.
 
 type Filter = "due" | "paid" | "all";
-type Tab = "depenses" | "bons";
+type Tab = "depenses" | "bons" | "caisse" | "bureau";
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: "due", label: "À payer" },
@@ -46,10 +54,12 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: "all", label: "Toutes" },
 ];
 
-const TABS = [
-  { key: "depenses", label: "Dépenses" },
-  { key: "bons", label: "Bons de paiement" },
-] as const;
+const TAB_LABELS: Record<Tab, string> = {
+  depenses: "Dépenses des contrats",
+  bons: "Bons de paiement",
+  caisse: "Caisse menuiserie",
+  bureau: "Bureau (hors contrat)",
+};
 
 const METHOD_OPTIONS = PAYMENT_METHODS.map((m) => ({ value: m, label: PAYMENT_METHOD_LABELS[m] }));
 
@@ -463,32 +473,103 @@ function VoucherList({ contractId, canEdit }: { contractId: string; canEdit: boo
 
 // ── Page ────────────────────────────────────────────────────────────────
 
-// Sans `finances.view` (compte Visiteur, `depenses.view`) : la même liste,
-// servie sans un chiffre en FCFA par /expense-items.
+// Onglets selon les droits :
+//  - `finances.view` : dépenses des contrats, bons de paiement, bureau ;
+//  - `depenses.view` sans Finances (Visiteur) : les dépenses des contrats sans
+//    un chiffre en FCFA (/expense-items) ;
+//  - `caisse.view` : la caisse de la menuiserie.
+// Un seul onglet permis : pas de rangée d'onglets (Visiteur, menuisier).
 export default function DepensesPage() {
   const can = useCan();
-  return can("finances.view") ? <DepensesAvecMontants /> : <ExpenseItemsView />;
-}
+  const money = can("finances.view");
+  const tabs: Tab[] = [
+    ...(money || can("depenses.view") ? (["depenses"] as const) : []),
+    ...(money ? (["bons"] as const) : []),
+    ...(can("caisse.view") ? (["caisse"] as const) : []),
+    ...(money ? (["bureau"] as const) : []),
+  ];
 
-function DepensesAvecMontants() {
-  const can = useCan();
-  const canEdit = can("finances.edit");
-  // Liens de la page Comptes : « Voir les bons », « Payer » un contrat.
+  // Liens entrants : `?vue=bons|caisse|bureau`, `?payer=<contrat>` (page
+  // Comptes). Lus une fois puis retirés : un rechargement ne rouvre pas le
+  // formulaire de bon. Une vue hors des droits retombe sur le premier onglet.
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useState<Tab>(params.get("vue") === "bons" ? "bons" : "depenses");
-  const [filter, setFilter] = useState<Filter>("due");
-  const [contractId, setContractId] = useState("");
-  // null = formulaire fermé ; sinon contrat présélectionné ("" = à choisir).
-  const [formFor, setFormFor] = useState<string | null>(() =>
-    canEdit ? params.get("payer") : null
-  );
-  const [saved, setSaved] = useState<string | null>(null);
-  const formRef = useRef<HTMLDivElement>(null);
-
-  // Paramètres lus une fois : un rechargement ne rouvre pas le formulaire.
+  // Dans une ref : consommé par le premier affichage des dépenses des
+  // contrats — revenir de l'onglet Caisse ne rouvre pas le formulaire.
+  const payer = useRef(params.get("payer"));
+  const [tab, setTab] = useState<Tab>(() => {
+    const vue = params.get("vue") as Tab | null;
+    return vue && tabs.includes(vue) && !params.has("payer") ? vue : tabs[0];
+  });
   useEffect(() => {
     if (params.has("vue") || params.has("payer")) setParams({}, { replace: true });
   }, [params, setParams]);
+
+  // Droits retirés en cours de session : l'onglet ouvert n'est plus permis.
+  const current = tabs.includes(tab) ? tab : tabs[0];
+
+  const tabsRow =
+    tabs.length > 1 ? (
+      <Tabs
+        tabs={tabs.map((key) => ({ key, label: TAB_LABELS[key] }))}
+        value={current}
+        onChange={setTab}
+        label="Familles de dépenses"
+      />
+    ) : null;
+
+  if (current === "caisse" || current === "bureau") {
+    return (
+      <>
+        <PageHeader
+          title="Dépenses"
+          subtitle={
+            current === "caisse"
+              ? "Caisse de la menuiserie : approvisionnements du bureau et dépenses de l'atelier."
+              : "Dépenses du bureau qui ne se rattachent à aucun contrat."
+          }
+        />
+        <div className="mx-auto max-w-page-wide px-4 py-6 short:py-3">
+          {tabsRow && <div className="mb-6">{tabsRow}</div>}
+          {current === "caisse" ? <CaissePanel /> : <OfficeExpensesPanel />}
+        </div>
+      </>
+    );
+  }
+  // Sans `finances.view` : la même liste, servie sans montants.
+  if (!money) return <ExpenseItemsView tabsRow={tabsRow} />;
+  return (
+    <DepensesAvecMontants
+      tab={current === "bons" ? "bons" : "depenses"}
+      setTab={setTab}
+      tabsRow={tabsRow}
+      payer={payer}
+    />
+  );
+}
+
+function DepensesAvecMontants({
+  tab,
+  setTab,
+  tabsRow,
+  payer,
+}: {
+  tab: "depenses" | "bons";
+  setTab: (t: Tab) => void;
+  tabsRow: ReactNode;
+  /** `?payer=` de l'adresse : contrat du bon à ouvrir ("" = à choisir), lu une fois. */
+  payer: { current: string | null };
+}) {
+  const can = useCan();
+  const canEdit = can("finances.edit");
+  const [filter, setFilter] = useState<Filter>("due");
+  const [contractId, setContractId] = useState("");
+  // null = formulaire fermé ; sinon contrat présélectionné ("" = à choisir).
+  const [formFor, setFormFor] = useState<string | null>(() => (canEdit ? payer.current : null));
+  useEffect(() => {
+    payer.current = null;
+  }, [payer]);
+  const [saved, setSaved] = useState<string | null>(null);
+  const formRef = useRef<HTMLDivElement>(null);
 
   const q = useQuery({ queryKey: ["expenses", "all"], queryFn: expensesApi.all });
   const rows = q.data ?? [];
@@ -547,6 +628,7 @@ function DepensesAvecMontants() {
         }
       />
       <div className="mx-auto max-w-page-wide px-4 py-6 short:py-3">
+        {tabsRow && <div className="mb-6">{tabsRow}</div>}
         {q.isLoading ? (
           <SkeletonList count={3} lines={4} />
         ) : q.isError ? (
@@ -600,10 +682,22 @@ function DepensesAvecMontants() {
               <Kpi bare label="Total des dépenses" value={fmtFcfa(totalAmount)} />
             </KpiStrip>
 
-            {/* Téléphone : le filtre de contrat passe sous les onglets — sur la
-                même ligne il recouvrait « Bons de paiement ». */}
-            <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-              <Tabs tabs={TABS} value={tab} onChange={setTab} label="Vue" className="min-w-0 sm:flex-1" />
+            {/* Filtres sous les chiffres-clés : statut (dépenses seulement) à
+                gauche, contrat à droite — sous les chips sur téléphone. */}
+            <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              {tab === "depenses" ? (
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Statut">
+                  {FILTERS.map((f) => (
+                    <Chip key={f.key} selected={filter === f.key} onClick={() => setFilter(f.key)}>
+                      {f.label}
+                    </Chip>
+                  ))}
+                </div>
+              ) : (
+                <h2 className="text-base font-semibold tracking-tight text-brand-900">
+                  Bons de paiement
+                </h2>
+              )}
               {contracts.length > 1 && (
                 <SelectField
                   width="auto"
@@ -622,13 +716,6 @@ function DepensesAvecMontants() {
               </div>
             ) : (
               <>
-                <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Statut">
-                  {FILTERS.map((f) => (
-                    <Chip key={f.key} selected={filter === f.key} onClick={() => setFilter(f.key)}>
-                      {f.label}
-                    </Chip>
-                  ))}
-                </div>
 
                 {groups.length === 0 ? (
                   <div className="mt-4">
